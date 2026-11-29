@@ -1,0 +1,270 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import DashboardFilters, { type FiltrosDash } from './DashboardFilters';
+import { BarList, GeoBubbles, MonthlyCompare, WeekHourHeat } from './charts';
+import { dataService } from '@/lib/dataService';
+import type { Camara, EventoVelocidad, Incidencia, ParametroProveedor } from '@/lib/types';
+
+function enPeriodo(fecha: string, periodo: FiltrosDash['periodo']) {
+  const dias = periodo === '30' ? 30 : periodo === '90' ? 90 : 365;
+  return new Date(fecha).getTime() >= Date.now() - dias * 86400000;
+}
+
+const TIPOS_INCIDENCIA = [
+  'Percance', 'Robo consumado', 'Robo parcial', 'Cristalazo',
+  'Volcadura', 'Vandalismo', 'Siniestro con costo', 'Robo'
+];
+
+export function DashboardIncidencias() {
+  const [datos, setDatos] = useState<Incidencia[]>([]);
+  const [f, setF] = useState<FiltrosDash>({ periodo: '365', region: 'Todas', comparativo: true });
+
+  useEffect(() => {
+    let vivo = true;
+    dataService.getIncidencias().then((d) => { if (vivo) setDatos(d); });
+    return () => { vivo = false; };
+  }, []);
+
+  const rows = useMemo(() => datos.filter((i) =>
+    enPeriodo(i.fecha, f.periodo) && (f.region === 'Todas' || i.region === f.region)
+  ), [datos, f]);
+
+  const porTipo = TIPOS_INCIDENCIA.map((t) => ({ label: t, value: rows.filter((i) => i.tipo === t).length }));
+  const abiertas = rows.filter((i) => i.estatus === 'abierta').length;
+  const criticas = rows.filter((i) => ['Robo consumado', 'Volcadura', 'Percance'].includes(i.tipo)).length;
+  const corredores = Array.from(new Set(rows.map((i) => i.corredor).filter(Boolean))).map((c) => ({
+    label: c as string,
+    value: rows.filter((i) => i.corredor === c && ['Robo consumado', 'Volcadura', 'Percance'].includes(i.tipo)).length
+  })).sort((a, b) => b.value - a.value).slice(0, 10);
+  const top = Array.from(new Set(rows.map((i) => i.operador))).map((o) => ({
+    label: o as string, value: rows.filter((i) => i.operador === o).length
+  })).sort((a, b) => b.value - a.value).slice(0, 10);
+  const meses = Array.from({ length: 12 }, (_, k) => {
+    const d = new Date(2025, 11 + k, 1);
+    const lbl = d.toLocaleString('es-MX', { month: 'short' });
+    return {
+      mes: lbl,
+      a: datos.filter((i) => new Date(i.fecha).getFullYear() === 2025 && new Date(i.fecha).getMonth() === d.getMonth()).length,
+      b: datos.filter((i) => new Date(i.fecha).getFullYear() === 2026 && new Date(i.fecha).getMonth() === d.getMonth()).length
+    };
+  });
+
+  return (
+    <>
+      <DashboardFilters value={f} onChange={setF} />
+      <div className="kpis">
+        <div className="kpi"><small>Incidencias en periodo</small><b>{rows.length}</b></div>
+        <div className="kpi warn"><small>Abiertas</small><b>{abiertas}</b></div>
+        <div className="kpi danger"><small>Críticas</small><b>{criticas}</b></div>
+      </div>
+      <div className="kpis" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(110px,1fr))' }}>
+        {porTipo.map((t) => <div className="kpi" key={t.label}><small>{t.label}</small><b>{t.value}</b></div>)}
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 12 }}>
+        <div className="card"><h3>Incidencias por tipo</h3><BarList items={porTipo} /></div>
+        <div className="card"><h3>Comparativo anual por mes</h3>
+          {f.comparativo
+            ? <><MonthlyCompare data={meses} /><small style={{ color: 'var(--muted)' }}>Azul 2025 · dorado 2026</small></>
+            : <div className="empty">Comparativo desactivado. Actívalo con el filtro «Comparativo anual».</div>}
+        </div>
+        <div className="card"><h3>Mapa de calor geográfico</h3>
+          <GeoBubbles puntos={rows.map((i) => ({ lat: i.lat, lng: i.lng, label: `${i.tipo} · ${i.operador}` }))} /></div>
+        <div className="card"><h3>Incidencias críticas por corredor</h3><BarList items={corredores} tono="red" /></div>
+        <div className="card"><h3>Día de la semana por bloque horario</h3>
+          <WeekHourHeat fechas={rows.map((i) => i.fecha)} /></div>
+        <div className="card"><h3>10 operadores con más incidencias</h3><BarList items={top} tono="gold" /></div>
+      </div>
+    </>
+  );
+}
+
+export function DashboardCamaras() {
+  const [datos, setDatos] = useState<Camara[]>([]);
+  const [f, setF] = useState<FiltrosDash>({ periodo: '365', region: 'Todas', comparativo: false });
+
+  useEffect(() => {
+    let vivo = true;
+    dataService.getCamaras().then((d) => { if (vivo) setDatos(d); });
+    return () => { vivo = false; };
+  }, []);
+
+  const visibles = datos.filter((c) => f.region === 'Todas' || c.region === f.region);
+  const dist = [0, 14, 43, 50, 57, 71, 86, 100].map((n) => ({
+    label: n + '%', value: visibles.filter((c) => c.porcentaje === n).length
+  }));
+  const semanas = ['S40', 'S41', 'S42', 'S43', 'S44', 'S45', 'S46']
+    .slice(0, f.periodo === '30' ? 3 : f.periodo === '90' ? 6 : 7);
+  const indiceInicio = 7 - semanas.length;
+  const conteo = semanas.map((s, k) => ({
+    mes: s,
+    cubierta: visibles.filter((c) => c.semanas[indiceInicio + k] === 'Cubierta').length,
+    parcial: visibles.filter((c) => c.semanas[indiceInicio + k] === 'Parcial').length,
+    obstruida: visibles.filter((c) => c.semanas[indiceInicio + k] === 'Obstruida').length
+  }));
+  const cien = visibles.filter((c) => c.porcentaje === 100);
+  const reincidentes = visibles.map((c) => ({
+    label: c.operador,
+    value: c.semanas.slice(indiceInicio).filter((s) => s === 'Obstruida').length
+  })).filter((x) => x.value > 0).sort((a, b) => b.value - a.value).slice(0, 10);
+
+  return (
+    <>
+      <DashboardFilters value={f} onChange={setF} />
+      <div className="kpis">
+        <div className="kpi"><small>Unidades con cámara</small><b>{visibles.length}</b></div>
+        <div className="kpi"><small>Con 100% de visibilidad</small><b>{cien.length}</b></div>
+        <div className="kpi warn"><small>Con semanas obstruidas</small><b>{reincidentes.length}</b></div>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 12 }}>
+        <div className="card"><h3>Unidades por nivel de % de visibilidad</h3><BarList items={dist} /></div>
+        <div className="card"><h3>Estatus de visibilidad por semana</h3>
+          <div style={{ display: 'grid', gap: 8 }}>
+            {conteo.map((s) => {
+              const total = Math.max(1, s.cubierta + s.parcial + s.obstruida);
+              return (
+                <div key={s.mes}>
+                  <small style={{ color: 'var(--muted)' }}>{s.mes}</small>
+                  <div style={{ display: 'flex', height: 14, borderRadius: 'var(--r-sm)', overflow: 'hidden', background: 'var(--soft)' }}>
+                    <span style={{ width: (s.cubierta / total) * 100 + '%', background: 'var(--ok)' }} title={'Cubierta ' + s.cubierta} />
+                    <span style={{ width: (s.parcial / total) * 100 + '%', background: 'var(--gold)' }} title={'Parcial ' + s.parcial} />
+                    <span style={{ width: (s.obstruida / total) * 100 + '%', background: 'var(--red)' }} title={'Obstruida ' + s.obstruida} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <small style={{ color: 'var(--muted)' }}>Verde cubierta · dorado parcial · rojo obstruida</small>
+        </div>
+        <div className="card"><h3>Operadores con 100% de visibilidad</h3><BarList items={cien.map((c) => ({ label: c.operador, value: c.porcentaje }))} /></div>
+        <div className="card"><h3>Operadores que más reinciden</h3><BarList items={reincidentes} tono="red" />
+          <small style={{ color: 'var(--muted)' }}>Número de semanas obstruidas</small></div>
+      </div>
+    </>
+  );
+}
+
+export function DashboardVelocidad() {
+  const [datos, setDatos] = useState<EventoVelocidad[]>([]);
+  const [f, setF] = useState<FiltrosDash>({ periodo: '365', region: 'Todas', comparativo: false });
+  useEffect(() => {
+    let vivo = true;
+    dataService.getVelocidades().then((d) => { if (vivo) setDatos(d); });
+    return () => { vivo = false; };
+  }, []);
+  const rows = datos.filter((v) =>
+    enPeriodo(v.fecha, f.periodo) && (f.region === 'Todas' || v.region === f.region)
+  );
+  const reinciden = Array.from(new Set(rows.map((v) => v.operador))).map((o) => ({
+    label: o as string, value: rows.filter((v) => v.operador === o).length
+  })).sort((a, b) => b.value - a.value).slice(0, 10);
+  const maximas = [...rows].sort((a, b) => b.velocidad_max - a.velocidad_max).slice(0, 10).map((v) => ({
+    label: v.operador + ' · ' + v.unidad, value: v.velocidad_max
+  }));
+  const tipos = Array.from(new Set(rows.map((v) => v.tipo))).map((t) => ({
+    label: t as string, value: rows.filter((v) => v.tipo === t).length
+  }));
+
+  return (
+    <>
+      <DashboardFilters value={f} onChange={setF} />
+      <div className="kpis">
+        <div className="kpi"><small>Eventos reportados</small><b>{rows.length}</b></div>
+        <div className="kpi danger"><small>Velocidad máxima</small><b>{Math.max(0, ...rows.map((r) => r.velocidad_max))}</b></div>
+        <div className="kpi warn"><small>Operadores con eventos</small><b>{reinciden.length}</b></div>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 12 }}>
+        <div className="card"><h3>10 operadores que más reinciden</h3><BarList items={reinciden} tono="red" /></div>
+        <div className="card"><h3>10 velocidades máximas reportadas</h3><BarList items={maximas} tono="gold" /></div>
+        <div className="card"><h3>Total de veces por tipo de velocidad</h3><BarList items={tipos} /></div>
+        <div className="card"><h3>Mapa de calor geográfico</h3>
+          <GeoBubbles puntos={rows.map((v) => ({ lat: v.lat, lng: v.lng, label: v.tipo + ' · ' + v.operador, valor: v.velocidad_max }))} /></div>
+        <div className="card"><h3>Día por bloque horario</h3><WeekHourHeat fechas={rows.map((v) => v.fecha)} /></div>
+      </div>
+    </>
+  );
+}
+
+export function DashboardEstadias() {
+  return (
+    <>
+      <DashboardFilters value={{ periodo: '30', region: 'Todas', comparativo: false }} onChange={() => undefined} />
+      <div className="empty" style={{ textAlign: 'left' }}>
+        <b>Dashboard Estadías · en proceso de implementación</b>
+        <p style={{ marginTop: 10 }}>Espacios reservados. Faltan estos datos del proveedor:</p>
+        <ul style={{ margin: '10px 0 0 18px', lineHeight: 1.8 }}>
+          <li>Hora de llegada y salida de patios y clientes.</li>
+          <li>Tiempo de espera en descarga y en caseta.</li>
+          <li>Estadía por corredor, cliente y operador.</li>
+          <li>Motivo de la estadía (tráfico, descarga, taller, clima).</li>
+          <li>Registro de entradas/salidas con ID de externo único.</li>
+        </ul>
+      </div>
+      <div className="kpis" style={{ marginTop: 14 }}>
+        <div className="kpi"><small>Espacio 1</small><b>—</b></div>
+        <div className="kpi"><small>Espacio 2</small><b>—</b></div>
+        <div className="kpi"><small>Espacio 3</small><b>—</b></div>
+      </div>
+    </>
+  );
+}
+
+export function DashboardProveedor() {
+  const [params, setParams] = useState<ParametroProveedor[]>([]);
+  const [f, setF] = useState<FiltrosDash>({ periodo: '30', region: 'Todas', comparativo: true });
+
+  useEffect(() => {
+    let vivo = true;
+    const d = new Date();
+    d.setDate(1);
+    d.setMonth(d.getMonth() - (f.periodo === '90' ? 2 : f.periodo === '365' ? 11 : 0));
+    dataService
+      .getParametrosProveedor(d.toISOString().slice(0, 10) + '-01', f.region, f.comparativo)
+      .then((datos) => { if (vivo) setParams(datos); });
+    return () => { vivo = false; };
+  }, [f.periodo, f.region, f.comparativo]);
+
+  const puntos = (p: ParametroProveedor, valor = p.resultado) =>
+    Math.round(Math.min(1, Math.max(0, valor / (p.meta || 1))) * p.peso * 10) / 10;
+  const total = params.reduce((s, p) => s + puntos(p), 0);
+  const anterior = params.reduce((s, p) => s + puntos(p, p.resultado_anterior || 0), 0);
+
+  function actualizar(codigo: string, campo: 'meta' | 'peso', valor: number) {
+    setParams((prev) => prev.map((p) => p.codigo === codigo ? { ...p, [campo]: valor } : p));
+  }
+
+  return (
+    <>
+      <DashboardFilters value={f} onChange={setF} />
+      <div className="kpis">
+        <div className={'kpi' + (total >= 80 ? '' : ' warn')}><small>Calificación del mes</small><b>{total.toFixed(1)}</b></div>
+        <div className="kpi"><small>Meta</small><b>80</b></div>
+        {f.comparativo && <div className="kpi"><small>Periodo anterior</small><b>{anterior.toFixed(1)}</b></div>}
+        <div className="kpi"><small>Parámetros</small><b>{params.length}</b></div>
+      </div>
+      <div className="tbl-wrap">
+        <table className="tbl">
+          <thead><tr>
+            <th>Parámetro</th><th>Fórmula</th><th>Fuente</th><th>Meta</th><th>Resultado</th>
+            {f.comparativo && <th>Anterior</th>}<th>Peso</th><th>Puntos</th>
+          </tr></thead>
+          <tbody>{params.map((p) => (
+            <tr key={p.codigo}>
+              <td>{p.descripcion}</td><td>{p.formula}</td><td>{p.fuente}</td>
+              <td><input type="number" className="field" style={{ width: 80, height: 32 }} value={p.meta}
+                onChange={(e) => actualizar(p.codigo, 'meta', Number(e.target.value))} /></td>
+              <td>{p.resultado}</td>
+              {f.comparativo && <td>{p.resultado_anterior ?? '—'}</td>}
+              <td><input type="number" className="field" style={{ width: 70, height: 32 }} value={p.peso}
+                onChange={(e) => actualizar(p.codigo, 'peso', Number(e.target.value))} /></td>
+              <td><b>{puntos(p)}</b></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <small style={{ display: 'block', marginTop: 8, color: 'var(--muted)' }}>
+        Metas y pesos editables en demostración; en producción se guardan con rol de supervisor.
+      </small>
+    </>
+  );
+}

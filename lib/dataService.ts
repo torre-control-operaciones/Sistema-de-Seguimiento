@@ -1,0 +1,522 @@
+import { DEMO_USERS, getSupabase, supabaseConfigurado } from './auth';
+import {
+  demoCamaras, demoIncidencias, demoOperadores, demoParametrosProveedor,
+  demoSeguimientos, demoUnidades, demoVelocidades
+} from './demoData';
+import type {
+  Camara, EventoVelocidad, Incidencia, NuevoSeguimiento, Operador,
+  ParametroProveedor, Seguimiento, Unidad
+} from './types';
+
+/**
+ * Capa de datos. Las pantallas SOLO usan esta interfaz.
+ * Modo demostración cuando no hay variables NEXT_PUBLIC_* de Supabase.
+ */
+
+export type Fila = Record<string, unknown>;
+export type TablaImportable = 'incidencias' | 'eventos_velocidad' | 'alertas_proveedor';
+export interface TablaCSV { nombre: string; filas: Fila[] }
+export interface ResultadoImportacion { insertados: number; ignorados: number }
+
+export interface DataService {
+  getOperadores(): Promise<Operador[]>;
+  getUnidades(): Promise<Unidad[]>;
+  getIncidencias(desde?: string, hasta?: string): Promise<Incidencia[]>;
+  getSeguimientos(idIncidencia?: string): Promise<Seguimiento[]>;
+  getCamaras(): Promise<Camara[]>;
+  getVelocidades(desde?: string, hasta?: string): Promise<EventoVelocidad[]>;
+  getParametrosProveedor(mes?: string, region?: string, conAnterior?: boolean): Promise<ParametroProveedor[]>;
+  crearIncidencia(datos: {
+    id_operador: string; operador: string; unidad: string; fecha: string;
+    tipo: string; corredor: string; region: string; lat: number; lng: number;
+  }): Promise<Incidencia>;
+  guardarSeguimiento(s: NuevoSeguimiento): Promise<Seguimiento>;
+  cerrarIncidencia(id: string, causa: string, accion: string, validacion: string): Promise<void>;
+  guardarFotoUnidad(id: string, dataUrl: string): Promise<void>;
+  exportarTablas(): Promise<TablaCSV[]>;
+  importarCSV(tabla: TablaImportable, texto: string): Promise<ResultadoImportacion>;
+  ultimoRespaldo(): Promise<string | null>;
+  registrarRespaldo(): Promise<string>;
+}
+
+const LATENCIA_MS = 4000;
+const RESPALDO_KEY = 'sp_ultimo_respaldo';
+
+async function medir<T>(accion: string, fn: () => Promise<T>): Promise<T> {
+  const inicio = Date.now();
+  try {
+    return await fn();
+  } finally {
+    const ms = Date.now() - inicio;
+    if (ms > LATENCIA_MS && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('sp-latencia', {
+        detail: { accion, ms }
+      }));
+    }
+  }
+}
+
+function leerRespaldo(): string | null {
+  if (typeof window === 'undefined') return null;
+  return window.localStorage.getItem(RESPALDO_KEY);
+}
+
+function escribirRespaldo(): string {
+  const iso = new Date().toISOString();
+  if (typeof window !== 'undefined') window.localStorage.setItem(RESPALDO_KEY, iso);
+  return iso;
+}
+
+/** Parser CSV propio: respeta comillas, comas internas y saltos de línea. */
+export function parsearCSV(texto: string): Fila[] {
+  const limpio = texto.replace(/^\uFEFF/, '');
+  const filas: string[][] = [];
+  let fila: string[] = [];
+  let campo = '';
+  let enComillas = false;
+
+  for (let i = 0; i < limpio.length; i += 1) {
+    const ch = limpio[i];
+    if (enComillas) {
+      if (ch === '"') {
+        if (limpio[i + 1] === '"') { campo += '"'; i += 1; }
+        else enComillas = false;
+      } else campo += ch;
+    } else if (ch === '"') {
+      enComillas = true;
+    } else if (ch === ',') {
+      fila.push(campo); campo = '';
+    } else if (ch === '\n') {
+      fila.push(campo); filas.push(fila); fila = []; campo = '';
+    } else if (ch !== '\r') {
+      campo += ch;
+    }
+  }
+  if (campo.length > 0 || fila.length > 0) { fila.push(campo); filas.push(fila); }
+
+  const [cabecera, ...resto] = filas;
+  if (!cabecera) return [];
+  const norm = (h: string) => h.trim().toLowerCase().replace(/\s+/g, '_');
+  return resto
+    .filter((r) => r.some((v) => String(v).trim() !== ''))
+    .map((r) => {
+      const out: Fila = {};
+      cabecera.forEach((h, i) => { out[norm(h)] = r[i] ?? ''; });
+      return out;
+    });
+}
+
+export function aCSV(filas: Fila[]): string {
+  if (filas.length === 0) return '';
+  const cols = Array.from(new Set(filas.flatMap((f) => Object.keys(f))));
+  const val = (v: unknown) => {
+    const s = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  return [cols.join(','), ...filas.map((f) => cols.map((c) => val(f[c])).join(','))].join('\n');
+}
+
+function fechaValida(v: unknown): string | null {
+  const s = String(v || '').trim();
+  if (!s) return null;
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+function numeroValido(v: unknown): number | null {
+  const s = String(v || '').trim();
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+function prepararFila(tabla: TablaImportable, f: Fila): Fila {
+  const idExterno = String(f.id_externo || '').trim();
+  if (tabla === 'incidencias') {
+    return {
+      id_externo: idExterno,
+      id_operador: String(f.id_operador || '').trim() || null,
+      operador: String(f.operador || '').trim(),
+      unidad: String(f.unidad || '').trim(),
+      fecha: fechaValida(f.fecha) || new Date().toISOString(),
+      tipo: String(f.tipo || 'No especificado').trim(),
+      corredor: String(f.corredor || '').trim(),
+      region: String(f.region || 'Todas').trim(),
+      lat: numeroValido(f.lat),
+      lng: numeroValido(f.lng),
+      estatus: 'abierta',
+      causa_raiz: '',
+      accion_correctiva: '',
+      validacion_supervisor: ''
+    };
+  }
+  if (tabla === 'eventos_velocidad') {
+    return {
+      id_externo: idExterno,
+      id_operador: String(f.id_operador || '').trim() || null,
+      operador: String(f.operador || '').trim(),
+      unidad: String(f.unidad || '').trim(),
+      fecha: fechaValida(f.fecha) || new Date().toISOString(),
+      tipo: String(f.tipo || 'No especificado').trim(),
+      velocidad_max: numeroValido(f.velocidad_max ?? f.velocidad),
+      lat: numeroValido(f.lat),
+      lng: numeroValido(f.lng),
+      region: String(f.region || 'Todas').trim()
+    };
+  }
+  return {
+    id_externo: idExterno,
+    id_incidencia: String(f.id_incidencia || '').trim() || null,
+    fecha: fechaValida(f.fecha) || new Date().toISOString(),
+    tipo: String(f.tipo || '').trim(),
+    descripcion: String(f.descripcion || '').trim(),
+    precision_txt: String(f.precision_txt ?? f.precision ?? '').trim()
+  };
+}
+
+/* Datos de demostración adicionales para respaldo/importación. */
+const demoAlertas: Fila[] = [];
+const demoCatalogos: TablaCSV[] = [
+  { nombre: 'cat_tipos_incidencia', filas: ['Percance', 'Robo consumado', 'Robo parcial', 'Cristalazo', 'Volcadura', 'Vandalismo', 'Siniestro con costo', 'Cám. tapada', 'Parada no autorizada', 'Desvío'].map((descripcion) => ({ codigo: descripcion, descripcion })) },
+  { nombre: 'cat_corredores', filas: ['Puebla–Orizaba', 'Bajío', 'Acceso Edomex', 'Norte', 'Pacífico', 'Sur'].map((descripcion) => ({ codigo: descripcion, descripcion })) },
+  { nombre: 'cat_parametros', filas: demoParametrosProveedor.map((p) => ({ ...p })) }
+];
+
+function factorRegion(region: string): number {
+  return ({ Centro: 1, Bajío: 0.96, Norte: 1.03, Pacífico: 0.92, Sur: 0.98 } as Record<string, number>)[region] || 1;
+}
+
+function parametrosDemo(mes: string, region: string, conAnterior = false): ParametroProveedor[] {
+  const offset = (mes.slice(5, 7).charCodeAt(0) || 0) % 3;
+  return demoParametrosProveedor.map((p, i) => ({
+    ...p,
+    region,
+    resultado: Math.min(100, Math.round(p.resultado * factorRegion(region) + offset - (i % 3))),
+    resultado_anterior: conAnterior
+      ? Math.min(100, Math.round(p.resultado * factorRegion(region) - 2 - (i % 4)))
+      : undefined
+  }));
+}
+
+class DemoDataService implements DataService {
+  async getOperadores() { return demoOperadores; }
+  async getUnidades() { return demoUnidades; }
+  async getIncidencias(desde?: string, hasta?: string) {
+    if (!desde && !hasta) return demoIncidencias;
+    return demoIncidencias.filter((i) => {
+      const f = i.fecha.slice(0, 10);
+      return (!desde || f >= desde) && (!hasta || f <= hasta);
+    });
+  }
+  async getSeguimientos(idIncidencia?: string) {
+    return idIncidencia
+      ? demoSeguimientos.filter((s) => s.id_incidencia === idIncidencia)
+      : demoSeguimientos;
+  }
+  async getCamaras() { return demoCamaras; }
+  async getVelocidades(desde?: string, hasta?: string) {
+    if (!desde && !hasta) return demoVelocidades;
+    return demoVelocidades.filter((v) => {
+      const f = v.fecha.slice(0, 10);
+      return (!desde || f >= desde) && (!hasta || f <= hasta);
+    });
+  }
+  async getParametrosProveedor(mes?: string, region = 'Todas', conAnterior = false) {
+    return parametrosDemo(mes || new Date().toISOString().slice(0, 7) + '-01', region, conAnterior);
+  }
+  async crearIncidencia(datos: {
+    id_operador: string; operador: string; unidad: string; fecha: string;
+    tipo: string; corredor: string; region: string; lat: number; lng: number;
+  }) {
+    const n = demoIncidencias.length + 1;
+    const inc: Incidencia = {
+      id: 'INC-LOCAL-' + n,
+      id_externo: 'LOCAL-' + n,
+      ...datos,
+      estatus: 'abierta',
+      causa_raiz: '',
+      accion_correctiva: '',
+      validacion_supervisor: ''
+    };
+    demoIncidencias.unshift(inc);
+    return inc;
+  }
+  async guardarSeguimiento(s: NuevoSeguimiento) {
+    const guardado: Seguimiento = {
+      ...s,
+      id: 'SEG-' + String(demoSeguimientos.length + 1).padStart(4, '0'),
+      creado_por: 'demo',
+      creado_en: new Date().toISOString()
+    };
+    demoSeguimientos.unshift(guardado);
+    return guardado;
+  }
+  async cerrarIncidencia(id: string, causa: string, accion: string, validacion: string) {
+    const inc = demoIncidencias.find((x) => x.id === id);
+    if (!inc) return;
+    inc.causa_raiz = causa;
+    inc.accion_correctiva = accion;
+    inc.validacion_supervisor = validacion;
+    inc.estatus = 'cerrada';
+  }
+  async guardarFotoUnidad(id: string, dataUrl: string) {
+    const u = demoUnidades.find((x) => x.id_eco === id);
+    if (u) u.foto = dataUrl;
+  }
+  async exportarTablas(): Promise<TablaCSV[]> {
+    return [
+      { nombre: 'perfiles', filas: Object.entries(DEMO_USERS).map(([username, d]) => ({ username, nombre: d.n, rol: d.r, region: 'Todas', activo: true })) },
+      { nombre: 'operadores', filas: demoOperadores.map((x) => ({ ...x })) },
+      { nombre: 'unidades', filas: demoUnidades.map((x) => ({ ...x })) },
+      { nombre: 'camaras', filas: demoCamaras.map((x) => ({ ...x })) },
+      { nombre: 'eventos_velocidad', filas: demoVelocidades.map((x) => ({ ...x })) },
+      { nombre: 'incidencias', filas: demoIncidencias.map((x) => ({ ...x })) },
+      { nombre: 'seguimientos', filas: demoSeguimientos.map((x) => ({ ...x })) },
+      { nombre: 'alertas_proveedor', filas: demoAlertas.map((x) => ({ ...x })) },
+      { nombre: 'material', filas: [{ id: 'MAN-01', descripcion: 'Manivela' }, { id: 'REF-01', descripcion: 'Refacción' }, { id: 'EXT-01', descripcion: 'Extintor' }] },
+      { nombre: 'prestamos_material', filas: demoOperadores.slice(0, 3).map((o, i) => ({ id_operador: o.id, id_material: 'MAN-01', entrega: '2026-10-15', compromiso: '2026-11-20', devolucion: i === 2 ? null : '2026-11-20', estatus: i === 2 ? 'Vencido' : 'Devuelto' })) },
+      ...demoCatalogos.map((t) => ({ nombre: t.nombre, filas: t.filas.map((f) => ({ ...f })) })),
+      { nombre: 'evaluacion_proveedor', filas: parametrosDemo(new Date().toISOString().slice(0, 7) + '-01', 'Todas').map((p) => ({ mes: p.region ? new Date().toISOString().slice(0, 7) + '-01' : '', parametro_codigo: p.codigo, resultado: p.resultado })) },
+      { nombre: 'auditoria', filas: [{ tabla: 'incidencias', accion: 'INSERT', registro_id: demoIncidencias[0]?.id || '', creado_en: new Date().toISOString() }] }
+    ];
+  }
+  async importarCSV(tabla: TablaImportable, texto: string) {
+    const filas = parsearCSV(texto).map((f) => prepararFila(tabla, f));
+    const existentes = new Set<string>();
+    if (tabla === 'incidencias') demoIncidencias.forEach((i) => existentes.add(i.id_externo));
+    if (tabla === 'eventos_velocidad') demoVelocidades.forEach((v) => existentes.add(v.id));
+    demoAlertas.forEach((a) => existentes.add(String(a.id_externo)));
+
+    const vistos = new Set<string>();
+    let ignorados = 0;
+    const validas: Fila[] = [];
+    filas.forEach((f) => {
+      const ext = String(f.id_externo || '');
+      if (!ext || vistos.has(ext) || existentes.has(ext)) { ignorados += 1; return; }
+      vistos.add(ext);
+      validas.push(f);
+    });
+
+    if (tabla === 'incidencias') {
+      validas.forEach((f) => demoIncidencias.push({
+        id: 'INC-' + f.id_externo,
+        id_externo: String(f.id_externo),
+        id_operador: String(f.id_operador || ''),
+        operador: String(f.operador || ''),
+        unidad: String(f.unidad || ''),
+        fecha: String(f.fecha),
+        tipo: String(f.tipo),
+        corredor: String(f.corredor || ''),
+        region: String(f.region || 'Todas'),
+        lat: Number(f.lat || 0),
+        lng: Number(f.lng || 0),
+        estatus: 'abierta',
+        causa_raiz: '',
+        accion_correctiva: '',
+        validacion_supervisor: ''
+      }));
+    } else if (tabla === 'eventos_velocidad') {
+      validas.forEach((f) => demoVelocidades.push({
+        id: String(f.id_externo),
+        id_operador: String(f.id_operador || ''),
+        operador: String(f.operador || ''),
+        unidad: String(f.unidad || ''),
+        fecha: String(f.fecha),
+        tipo: String(f.tipo),
+        velocidad_max: Number(f.velocidad_max || 0),
+        lat: Number(f.lat || 0),
+        lng: Number(f.lng || 0),
+        region: String(f.region || 'Todas')
+      }));
+    } else {
+      validas.forEach((f) => demoAlertas.push(f));
+    }
+    return { insertados: validas.length, ignorados };
+  }
+  async ultimoRespaldo() { return leerRespaldo(); }
+  async registrarRespaldo() { return escribirRespaldo(); }
+}
+
+class SupabaseDataService implements DataService {
+  private sb() {
+    const c = getSupabase();
+    if (!c) throw new Error('Supabase no está configurado.');
+    return c;
+  }
+
+  private async paginar(tabla: string, select = '*', tam = 500): Promise<Fila[]> {
+    const out: Fila[] = [];
+    let desde = 0;
+    while (true) {
+      const { data, error } = await this.sb().from(tabla).select(select).range(desde, desde + tam - 1);
+      if (error) throw error;
+      const lote = (data || []) as unknown as Fila[];
+      out.push(...lote);
+      if (lote.length < tam) break;
+      desde += tam;
+    }
+    return out;
+  }
+
+  async getOperadores() { return (await this.paginar('operadores')) as unknown as Operador[]; }
+  async getUnidades() { return (await this.paginar('unidades')) as unknown as Unidad[]; }
+  async getIncidencias(desde?: string, hasta?: string) {
+    let q = this.sb().from('incidencias').select('*');
+    if (desde) q = q.gte('fecha', desde);
+    if (hasta) q = q.lte('fecha', hasta);
+    const { data, error } = await q.order('fecha', { ascending: false }).range(0, 499);
+    if (error) throw error;
+    return (data || []) as unknown as Incidencia[];
+  }
+  async getSeguimientos(idIncidencia?: string) {
+    let q = this.sb().from('seguimientos').select('*');
+    if (idIncidencia) q = q.eq('id_incidencia', idIncidencia);
+    const { data, error } = await q.order('fecha_hora', { ascending: false }).range(0, 499);
+    if (error) throw error;
+    return (data || []) as unknown as Seguimiento[];
+  }
+  async getCamaras() { return (await this.paginar('camaras')) as unknown as Camara[]; }
+  async getVelocidades(desde?: string, hasta?: string) {
+    let q = this.sb().from('eventos_velocidad').select('*');
+    if (desde) q = q.gte('fecha', desde);
+    if (hasta) q = q.lte('fecha', hasta);
+    const { data, error } = await q.order('fecha', { ascending: false }).range(0, 499);
+    if (error) throw error;
+    return (data || []) as unknown as EventoVelocidad[];
+  }
+  async getParametrosProveedor(mes?: string, region = 'Todas', conAnterior = false) {
+    const { data, error } = await this.sb().from('cat_parametros').select('*').order('codigo');
+    if (error) throw error;
+    const params = (data || []) as Omit<ParametroProveedor, 'resultado'>[];
+    const mesActual = mes || new Date().toISOString().slice(0, 7) + '-01';
+    const cargo = (m: string) => this.sb()
+      .from('evaluacion_proveedor')
+      .select('parametro_codigo,resultado')
+      .eq('mes', m)
+      .eq('region', region);
+    const [actual, anterior] = await Promise.all([
+      cargo(mesActual),
+      conAnterior ? cargo(new Date(new Date(mesActual).getTime() - 30 * 86400000).toISOString().slice(0, 7) + '-01') : Promise.resolve({ data: [] })
+    ]);
+    const mapa = new Map((actual.data || []).map((e) => [e.parametro_codigo, Number(e.resultado)]));
+    const mapaAnt = new Map((anterior.data || []).map((e) => [e.parametro_codigo, Number(e.resultado)]));
+    return params.map((p) => ({
+      ...p,
+      region,
+      resultado: mapa.get(p.codigo) || 0,
+      resultado_anterior: conAnterior ? (mapaAnt.get(p.codigo) || 0) : undefined
+    }));
+  }
+  async crearIncidencia(datos: {
+    id_operador: string; operador: string; unidad: string; fecha: string;
+    tipo: string; corredor: string; region: string; lat: number; lng: number;
+  }) {
+    const { data, error } = await this.sb()
+      .from('incidencias')
+      .insert({
+        ...datos,
+        estatus: 'abierta',
+        causa_raiz: '',
+        accion_correctiva: '',
+        validacion_supervisor: ''
+      } as never)
+      .select()
+      .single();
+    if (error) throw error;
+    return data as unknown as Incidencia;
+  }
+
+  async guardarSeguimiento(s: NuevoSeguimiento) {
+    const { data, error } = await this.sb()
+      .from('seguimientos')
+      .insert(s as never)
+      .select()
+      .single();
+    if (error) throw error;
+    return data as unknown as Seguimiento;
+  }
+  async cerrarIncidencia(id: string, causa: string, accion: string, validacion: string) {
+    const { data: authData } = await this.sb().auth.getUser();
+    const { error } = await this.sb()
+      .from('incidencias')
+      .update({
+        estatus: 'cerrada',
+        causa_raiz: causa,
+        accion_correctiva: accion,
+        validacion_supervisor: validacion,
+        actualizado_en: new Date().toISOString(),
+        actualizado_por: authData.user?.id || null
+      })
+      .eq('id', id);
+    if (error) throw error;
+  }
+  async guardarFotoUnidad(id: string, dataUrl: string) {
+    const sb = this.sb();
+    const blob = await (await fetch(dataUrl)).blob();
+    const ext = blob.type.includes('png') ? 'png' : 'jpg';
+    const path = id + '.' + ext;
+    const { error } = await sb.storage
+      .from('fotos-unidades')
+      .upload(path, blob, { upsert: true, contentType: blob.type });
+    if (error) throw error;
+    await sb.from('unidades').update({ foto: path }).eq('id_eco', id);
+  }
+  async exportarTablas(): Promise<TablaCSV[]> {
+    const nombres = [
+      'perfiles', 'operadores', 'unidades', 'camaras', 'eventos_velocidad',
+      'incidencias', 'seguimientos', 'alertas_proveedor', 'material',
+      'prestamos_material', 'cat_tipos_incidencia', 'cat_corredores',
+      'cat_parametros', 'evaluacion_proveedor', 'auditoria'
+    ];
+    const salida: TablaCSV[] = [];
+    for (const nombre of nombres) {
+      const filas = await this.paginar(nombre);
+      salida.push({ nombre, filas });
+    }
+    return salida;
+  }
+  async importarCSV(tabla: TablaImportable, texto: string) {
+    const filas = parsearCSV(texto).map((f) => prepararFila(tabla, f));
+    const vistos = new Set<string>();
+    const validas: Fila[] = [];
+    let ignorados = 0;
+    filas.forEach((f) => {
+      const ext = String(f.id_externo || '');
+      if (!ext || vistos.has(ext)) { ignorados += 1; return; }
+      vistos.add(ext);
+      validas.push(f);
+    });
+    if (validas.length > 0) {
+      const { error } = await this.sb()
+        .from(tabla)
+        .upsert(validas as never, { onConflict: 'id_externo', ignoreDuplicates: true });
+      if (error) throw error;
+    }
+    return { insertados: validas.length, ignorados };
+  }
+  async ultimoRespaldo() { return leerRespaldo(); }
+  async registrarRespaldo() { return escribirRespaldo(); }
+}
+
+const impl: DataService = supabaseConfigurado ? new SupabaseDataService() : new DemoDataService();
+
+/** Todas las operaciones pasan por medir() para avisar de latencia del plan gratuito. */
+export const dataService: DataService = {
+  getOperadores: (...a) => medir('Operadores', () => impl.getOperadores(...a)),
+  getUnidades: (...a) => medir('Unidades', () => impl.getUnidades(...a)),
+  getIncidencias: (desde, hasta) => medir('Incidencias', () => impl.getIncidencias(desde, hasta)),
+  getSeguimientos: (idIncidencia) => medir('Seguimientos', () => impl.getSeguimientos(idIncidencia)),
+  getCamaras: (...a) => medir('Cámaras', () => impl.getCamaras(...a)),
+  getVelocidades: (desde, hasta) => medir('Velocidades', () => impl.getVelocidades(desde, hasta)),
+  getParametrosProveedor: (mes, region, conAnterior) => medir('Proveedor', () => impl.getParametrosProveedor(mes, region, conAnterior)),
+  crearIncidencia: (datos) => medir('Nueva incidencia', () => impl.crearIncidencia(datos)),
+  guardarSeguimiento: (s) => medir('Guardar seguimiento', () => impl.guardarSeguimiento(s)),
+  cerrarIncidencia: (id, causa, accion, validacion) => medir('Cerrar incidencia', () => impl.cerrarIncidencia(id, causa, accion, validacion)),
+  guardarFotoUnidad: (id, dataUrl) => medir('Guardar foto', () => impl.guardarFotoUnidad(id, dataUrl)),
+  exportarTablas: (...a) => medir('Respaldo', () => impl.exportarTablas(...a)),
+  importarCSV: (tabla, texto) => medir('Importar CSV', () => impl.importarCSV(tabla, texto)),
+  ultimoRespaldo: (...a) => medir('Último respaldo', () => impl.ultimoRespaldo(...a)),
+  registrarRespaldo: (...a) => medir('Registrar respaldo', () => impl.registrarRespaldo(...a))
+};
+
+export const modoDemo = !supabaseConfigurado;
