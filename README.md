@@ -4,7 +4,7 @@ Next.js (App Router, TypeScript) con exportación estática en GitHub Pages y Su
 
 - URL: `https://torre-control-operaciones.github.io/Sistema-de-Seguimiento/`
 - Guía completa, paso a paso y 100% en navegador: [`GUIA.md`](./GUIA.md)
-- SQL de instalación en 26 pasos pequeños (evita el límite de pegado del SQL Editor): [`supabase/pasos/`](./supabase/pasos/)
+- SQL de instalación en 27 pasos pequeños (evita el límite de pegado del SQL Editor): [`supabase/pasos/`](./supabase/pasos/)
 - Carga de datos reales desde CSV/Excel: [sección 10 de `GUIA.md`](./GUIA.md#10-cargar-tus-datos-reales-desde-csv--excel)
 - Variables públicas de ejemplo: [`.env.example`](./.env.example)
 
