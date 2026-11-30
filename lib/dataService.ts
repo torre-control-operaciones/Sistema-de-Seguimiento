@@ -42,6 +42,47 @@ export interface DataService {
 const LATENCIA_MS = 4000;
 const RESPALDO_KEY = 'sp_ultimo_respaldo';
 
+/** Semanas de visibilidad admitidas. El % se calcula aquí, no se exige en el CSV. */
+export const SEMANAS_CAMARA = Array.from({ length: 8 }, (_, i) => 'visibilidad_s' + (40 + i));
+
+export const ESTADOS_CAMARA = {
+  positivo: 'Destapada',
+  parcial: 'Parcial',
+  negativo: 'Obstruida',
+  revisar: 'Necesita Revisión',
+  taller: 'En Taller / Corralón'
+} as const;
+
+function estadoVisibilidad(v: unknown): string {
+  const s = String(v ?? '').trim().toLowerCase();
+  if (!s) return '';
+  if (s.startsWith('dest') || s.startsWith('cub')) return ESTADOS_CAMARA.positivo;
+  if (s.startsWith('par')) return ESTADOS_CAMARA.parcial;
+  if (s.startsWith('obs')) return ESTADOS_CAMARA.negativo;
+  if (s.includes('revisi')) return ESTADOS_CAMARA.revisar;
+  if (s.includes('taller') || s.includes('corral')) return ESTADOS_CAMARA.taller;
+  return '';
+}
+
+function aCamara(f: Fila): Camara {
+  const semanas = SEMANAS_CAMARA.map((c) => estadoVisibilidad(f[c]));
+  const contadas = semanas.filter((s) =>
+    s === ESTADOS_CAMARA.positivo || s === ESTADOS_CAMARA.parcial || s === ESTADOS_CAMARA.negativo
+  );
+  const positivas = contadas.filter((s) => s === ESTADOS_CAMARA.positivo).length;
+  const parciales = contadas.filter((s) => s === ESTADOS_CAMARA.parcial).length;
+  const calculado = contadas.length
+    ? Math.max(0, Math.min(100, Math.round(100 * (positivas + parciales * 0.5) / contadas.length)))
+    : Number(f.porcentaje) || 0;
+  return {
+    id: String(f.id ?? ''),
+    id_eco: String(f.id_eco ?? ''),
+    operador: String(f.operador ?? ''),
+    semanas,
+    porcentaje: calculado
+  };
+}
+
 async function medir<T>(accion: string, fn: () => Promise<T>): Promise<T> {
   const inicio = Date.now();
   try {
@@ -375,7 +416,7 @@ class SupabaseDataService implements DataService {
     if (error) throw error;
     return (data || []) as unknown as Seguimiento[];
   }
-  async getCamaras() { return (await this.paginar('camaras')) as unknown as Camara[]; }
+  async getCamaras() { return (await this.paginar('camaras')).map(aCamara); }
   async getVelocidades(desde?: string, hasta?: string) {
     let q = this.sb().from('eventos_velocidad').select('*');
     if (desde) q = q.gte('fecha', desde);
