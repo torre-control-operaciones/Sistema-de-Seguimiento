@@ -36,10 +36,13 @@ export default function UnidadesView({ rol }: { rol: Rol }) {
   const [estatus, setEstatus] = useState('Todos');
   const [sel, setSel] = useState<Unidad | null>(null);
   const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
 
   useEffect(() => {
     let vivo = true;
-    dataService.getUnidades().then((d) => { if (vivo) setUnidades(d); });
+    dataService.getUnidades()
+      .then((d) => { if (vivo) { setUnidades(d); setError(''); } })
+      .catch((e) => { if (vivo) setError(e instanceof Error ? e.message : String(e)); });
     return () => { vivo = false; };
   }, []);
 
@@ -73,6 +76,12 @@ export default function UnidadesView({ rol }: { rol: Rol }) {
         <div className="kpi warn"><small>Pólizas/AE por vencer</small><b>{porVencer}</b></div>
         <div className="kpi"><small>En taller</small><b>{unidades.filter((u) => u.estatus === 'En taller').length}</b></div>
       </div>
+
+      {error && (
+        <div className="demo-note" style={{ marginBottom: 12 }}>
+          No se pudieron cargar las unidades: {error}
+        </div>
+      )}
 
       <div style={{ display: 'flex', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
         <label className="field" style={{ flex: 1, minWidth: 220 }}>
