@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { Icon } from './Icons';
-import { signIn, type AuthUser } from '@/lib/auth';
+import { signIn, supabaseConfigurado, type AuthUser } from '@/lib/auth';
 
 export default function Login({ onLogin }: { onLogin: (u: AuthUser) => void }) {
   const [usuario, setUsuario] = useState('');
@@ -63,8 +63,9 @@ export default function Login({ onLogin }: { onLogin: (u: AuthUser) => void }) {
           <Icon name="i-arrow" />
         </button>
         <div className="msg" id="msg" role="alert">{msg}</div>
-        {/* AVISO: el acceso desde un archivo local es solo demostración, no seguridad real. */}
-        <div className="demo-note">Acceso de demostración (no es seguridad real)</div>
+        {supabaseConfigurado
+          ? <div className="demo-note">Conexión segura activa</div>
+          : <div className="demo-note">Acceso de demostración (no es seguridad real)</div>}
       </form>
     </section>
   );
