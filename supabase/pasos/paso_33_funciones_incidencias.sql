@@ -36,12 +36,12 @@ end $$;
 -- Solo acepta pares "lat, lng" (no IDs ni notacion cientifica).
 create or replace function public.coord_lat(t text) returns double precision
 language sql immutable as $$
-  select nullif((regexp_match(btrim(coalesce(t,'')),
-    '^(-?[0-9]+(\.[0-9]+)?)[^0-9Ee-]+(-?\s*[0-9]+(\.[0-9]+)?)$'))[1],'')::double precision
+  select nullif(regexp_replace((regexp_match(btrim(coalesce(t,'')),
+    '^(-?[0-9]+(\.[0-9]+)?)[^0-9Ee-]+(-?\s*[0-9]+(\.[0-9]+)?)$'))[1], '\s', '', 'g'),'')::double precision
 $$;
 
 create or replace function public.coord_lng(t text) returns double precision
 language sql immutable as $$
-  select nullif((regexp_match(btrim(coalesce(t,'')),
-    '^(-?[0-9]+(\.[0-9]+)?)[^0-9Ee-]+(-?\s*[0-9]+(\.[0-9]+)?)$'))[3],'')::double precision
+  select nullif(regexp_replace((regexp_match(btrim(coalesce(t,'')),
+    '^(-?[0-9]+(\.[0-9]+)?)[^0-9Ee-]+(-?\s*[0-9]+(\.[0-9]+)?)$'))[3], '\s', '', 'g'),'')::double precision
 $$;

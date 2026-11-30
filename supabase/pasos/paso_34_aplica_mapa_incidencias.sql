@@ -36,14 +36,15 @@ from filas f)
 insert into public.incidencias
  (id_externo,id_operador,operador,no_empleado,fecha,hora,tipo,unidad,remolque_1,remolque_2,
   ubicacion,coordenadas,lat,lng,tipo_contacto,contesto,quien_detecta,comentarios,no_siniestro,
-  ajustador,responsabilidad,genera_costo,corredor,region,estatus,causa_raiz,accion_correctiva,validacion_supervisor)
+  ajustador,responsabilidad,genera_costo,corredor,region,estatus,causa_raiz,accion_correctiva,validacion_supervisor,
+  motivo_cancelacion)
 select c.id_externo,
  (select o.id from public.operadores o
    where upper(btrim(o.nombre))=upper(c.operador) limit 1),
  c.operador,c.no_empleado,public.ts_incidencia(c.fecha_txt,c.hora),c.hora,c.tipo,c.unidad,
  c.remolque_1,c.remolque_2,c.ubicacion,c.coordenadas,c.lat,c.lng,c.tipo_contacto,c.contesto,
  c.quien_detecta,c.comentarios,c.no_siniestro,c.ajustador,c.responsabilidad,c.genera_costo,
- '','Todas','abierta','','',''
+ '','Todas','abierta','','','',''
 from calc c
 where c.operador<>'' or c.unidad<>'' or c.no_siniestro<>''
 on conflict (id_externo) do update set
