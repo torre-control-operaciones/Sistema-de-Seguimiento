@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import DashboardFilters, { type FiltrosDash } from './DashboardFilters';
 import { BarList, GeoBubbles, MonthlyCompare, WeekHourHeat } from './charts';
-import { dataService } from '@/lib/dataService';
+import { dataService, ESTADOS_CAMARA, SEMANAS_CAMARA } from '@/lib/dataService';
 import type { Camara, EventoVelocidad, Incidencia, ParametroProveedor } from '@/lib/types';
 
 function enPeriodo(fecha: string, periodo: FiltrosDash['periodo']) {
@@ -89,28 +89,31 @@ export function DashboardCamaras() {
     return () => { vivo = false; };
   }, []);
 
-  const visibles = datos.filter((c) => f.region === 'Todas' || c.region === f.region);
-  const dist = [0, 14, 43, 50, 57, 71, 86, 100].map((n) => ({
-    label: n + '%', value: visibles.filter((c) => c.porcentaje === n).length
-  }));
-  const semanas = ['S40', 'S41', 'S42', 'S43', 'S44', 'S45', 'S46']
-    .slice(0, f.periodo === '30' ? 3 : f.periodo === '90' ? 6 : 7);
-  const indiceInicio = 7 - semanas.length;
-  const conteo = semanas.map((s, k) => ({
+  const visibles = datos;
+  const dist = Array.from(new Set(visibles.map((c) => c.porcentaje)))
+    .sort((a, b) => a - b)
+    .map((n) => ({ label: n + '%', value: visibles.filter((c) => c.porcentaje === n).length }));
+  const todasLasSemanas = SEMANAS_CAMARA.map((c) => c.replace('visibilidad_s', 'S'));
+  const cantidad = f.periodo === '30' ? 3 : f.periodo === '90' ? 6 : todasLasSemanas.length;
+  const semanasVisibles = todasLasSemanas.slice(todasLasSemanas.length - cantidad);
+  const indiceInicio = todasLasSemanas.length - semanasVisibles.length;
+  const conteo = semanasVisibles.map((s, k) => ({
     mes: s,
-    cubierta: visibles.filter((c) => c.semanas[indiceInicio + k] === 'Cubierta').length,
-    parcial: visibles.filter((c) => c.semanas[indiceInicio + k] === 'Parcial').length,
-    obstruida: visibles.filter((c) => c.semanas[indiceInicio + k] === 'Obstruida').length
+    destapada: visibles.filter((c) => c.semanas[indiceInicio + k] === ESTADOS_CAMARA.positivo).length,
+    parcial: visibles.filter((c) => c.semanas[indiceInicio + k] === ESTADOS_CAMARA.parcial).length,
+    obstruida: visibles.filter((c) => c.semanas[indiceInicio + k] === ESTADOS_CAMARA.negativo).length,
+    otros: visibles.filter((c) => c.semanas[indiceInicio + k] === ESTADOS_CAMARA.revisar
+      || c.semanas[indiceInicio + k] === ESTADOS_CAMARA.taller).length
   }));
   const cien = visibles.filter((c) => c.porcentaje === 100);
   const reincidentes = visibles.map((c) => ({
     label: c.operador,
-    value: c.semanas.slice(indiceInicio).filter((s) => s === 'Obstruida').length
+    value: c.semanas.slice(indiceInicio).filter((s) => s === ESTADOS_CAMARA.negativo).length
   })).filter((x) => x.value > 0).sort((a, b) => b.value - a.value).slice(0, 10);
 
   return (
     <>
-      <DashboardFilters value={f} onChange={setF} />
+      <DashboardFilters value={f} onChange={setF} ocultarRegion />
       <div className="kpis">
         <div className="kpi"><small>Unidades con cámara</small><b>{visibles.length}</b></div>
         <div className="kpi"><small>Con 100% de visibilidad</small><b>{cien.length}</b></div>
@@ -121,20 +124,21 @@ export function DashboardCamaras() {
         <div className="card"><h3>Estatus de visibilidad por semana</h3>
           <div style={{ display: 'grid', gap: 8 }}>
             {conteo.map((s) => {
-              const total = Math.max(1, s.cubierta + s.parcial + s.obstruida);
+              const total = Math.max(1, s.destapada + s.parcial + s.obstruida + s.otros);
               return (
                 <div key={s.mes}>
                   <small style={{ color: 'var(--muted)' }}>{s.mes}</small>
                   <div style={{ display: 'flex', height: 14, borderRadius: 'var(--r-sm)', overflow: 'hidden', background: 'var(--soft)' }}>
-                    <span style={{ width: (s.cubierta / total) * 100 + '%', background: 'var(--ok)' }} title={'Cubierta ' + s.cubierta} />
+                    <span style={{ width: (s.destapada / total) * 100 + '%', background: 'var(--ok)' }} title={'Destapada ' + s.destapada} />
                     <span style={{ width: (s.parcial / total) * 100 + '%', background: 'var(--gold)' }} title={'Parcial ' + s.parcial} />
                     <span style={{ width: (s.obstruida / total) * 100 + '%', background: 'var(--red)' }} title={'Obstruida ' + s.obstruida} />
+                    <span style={{ width: (s.otros / total) * 100 + '%', background: '#C3C9DE' }} title={'Sin cálculo ' + s.otros} />
                   </div>
                 </div>
               );
             })}
           </div>
-          <small style={{ color: 'var(--muted)' }}>Verde cubierta · dorado parcial · rojo obstruida</small>
+          <small style={{ color: 'var(--muted)' }}>Verde destapada · dorado parcial · rojo obstruida · gris sin cálculo (revisión / taller)</small>
         </div>
         <div className="card"><h3>Operadores con 100% de visibilidad</h3><BarList items={cien.map((c) => ({ label: c.operador, value: c.porcentaje }))} /></div>
         <div className="card"><h3>Operadores que más reinciden</h3><BarList items={reincidentes} tono="red" />
