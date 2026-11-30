@@ -31,7 +31,6 @@ export function getSupabase(): SupabaseClient | null {
 /* Usuarios SOLO de demostración. Sustituir por Supabase Auth cuando haya entorno. */
 export const DEMO_USERS: Record<string, { p: string; n: string; r: Rol }> = {
   coordinador: { p: '1234', n: 'Carlos Ruiz', r: 'coordinador' },
-  supervisor: { p: '1234', n: 'Diana Vega', r: 'supervisor' },
   gerencia: { p: '1234', n: 'Ana Patel', r: 'gerencia' }
 };
 
@@ -91,14 +90,14 @@ export async function signIn(username: string, password: string): Promise<AuthUs
 
   if (perfil && perfil.activo === false) {
     await sb.auth.signOut();
-    throw new Error('Tu usuario está inactivo. Solicita acceso al supervisor.');
+    throw new Error('Tu usuario está inactivo. Solicita acceso al coordinador.');
   }
 
   return {
     id: data.user.id,
     username: data.user.email || username,
     nombre: (perfil?.nombre as string) || (data.user.email?.split('@')[0] || 'Usuario'),
-    rol: (perfil?.rol as Rol) || 'gerencia',
+    rol: (perfil?.rol as Rol) || 'coordinador',
     region: (perfil?.region as string) || 'Todas',
     activo: perfil?.activo !== false
   };
@@ -128,7 +127,7 @@ export async function currentUser(): Promise<AuthUser | null> {
     id: data.user.id,
     username: data.user.email || '',
     nombre: (perfil?.nombre as string) || data.user.email?.split('@')[0] || 'Usuario',
-    rol: (perfil?.rol as Rol) || 'gerencia',
+    rol: (perfil?.rol as Rol) || 'coordinador',
     region: (perfil?.region as string) || 'Todas',
     activo: perfil?.activo !== false
   };

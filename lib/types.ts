@@ -1,4 +1,4 @@
-export type Rol = 'coordinador' | 'supervisor' | 'gerencia';
+export type Rol = 'coordinador' | 'gerencia';
 export type Semaforo = 'verde' | 'amarillo' | 'rojo';
 export type EstatusIncidencia = 'abierta' | 'cerrada' | 'cancelada';
 
