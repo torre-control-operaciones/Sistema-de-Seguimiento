@@ -1,4 +1,4 @@
--- PASO 17 de 18 - Tabla temporal con los encabezados exactos del CSV de camaras
+-- PASO 17 de 22 - Tabla temporal con los encabezados del CSV de camaras
 -- Pegar en New query y dar Run. No borra nada.
 reset role;
 
