@@ -26,8 +26,12 @@ filas as (select
 from base),
 calc as (select f.*,
   'INC-' || md5(concat_ws('|',operador,fecha_txt,hora,tipo,unidad,no_siniestro)) id_externo,
-  public.coord_lat(coordenadas) lat,
-  public.coord_lng(coordenadas) lng
+  case when public.coord_lat(coordenadas) between 14 and 33
+        and public.coord_lng(coordenadas) between -118 and -86
+       then public.coord_lat(coordenadas) end lat,
+  case when public.coord_lat(coordenadas) between 14 and 33
+        and public.coord_lng(coordenadas) between -118 and -86
+       then public.coord_lng(coordenadas) end lng
 from filas f)
 insert into public.incidencias
  (id_externo,id_operador,operador,no_empleado,fecha,hora,tipo,unidad,remolque_1,remolque_2,
