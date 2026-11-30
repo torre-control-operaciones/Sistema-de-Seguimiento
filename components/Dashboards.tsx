@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import DashboardFilters, { type FiltrosDash } from './DashboardFilters';
-import { BarList, GeoBubbles, MonthlyCompare, WeekHourHeat } from './charts';
+import { BarList, GeoBubbles, MonthlyCompare, PieChart, WeekHourHeat } from './charts';
 import { dataService, ESTADOS_CAMARA, SEMANAS_CAMARA } from '@/lib/dataService';
 import type { Camara, EventoVelocidad, Incidencia, ParametroProveedor } from '@/lib/types';
 
@@ -97,17 +97,19 @@ export function DashboardCamaras() {
   const cantidad = f.periodo === '30' ? 3 : f.periodo === '90' ? 6 : todasLasSemanas.length;
   const semanasVisibles = todasLasSemanas.slice(todasLasSemanas.length - cantidad);
   const indiceInicio = todasLasSemanas.length - semanasVisibles.length;
-  const conteo = semanasVisibles.map((s, k) => ({
-    mes: s,
-    destapada: visibles.filter((c) => c.semanas[indiceInicio + k] === ESTADOS_CAMARA.positivo).length,
-    parcial: visibles.filter((c) => c.semanas[indiceInicio + k] === ESTADOS_CAMARA.parcial).length,
-    obstruida: visibles.filter((c) => c.semanas[indiceInicio + k] === ESTADOS_CAMARA.negativo).length,
-    otros: visibles.filter((c) => c.semanas[indiceInicio + k] === ESTADOS_CAMARA.revisar
-      || c.semanas[indiceInicio + k] === ESTADOS_CAMARA.taller).length
-  }));
+  const conteo = semanasVisibles.map((s, k) => {
+    const estados = visibles.map((c) => c.semanas[indiceInicio + k]);
+    const destapada = estados.filter((e) => e === ESTADOS_CAMARA.positivo).length;
+    const parcial = estados.filter((e) => e === ESTADOS_CAMARA.parcial).length;
+    const obstruida = estados.filter((e) => e === ESTADOS_CAMARA.negativo).length;
+    return { mes: s, destapada, parcial, obstruida, otros: estados.length - destapada - parcial - obstruida };
+  });
   const cien = visibles.filter((c) => c.porcentaje === 100);
+  const conObstruccion = visibles.filter((c) =>
+    c.semanas.slice(indiceInicio).some((s) => s === ESTADOS_CAMARA.negativo)
+  ).length;
   const reincidentes = visibles.map((c) => ({
-    label: c.operador,
+    label: c.id_eco + ' · ' + c.operador,
     value: c.semanas.slice(indiceInicio).filter((s) => s === ESTADOS_CAMARA.negativo).length
   })).filter((x) => x.value > 0).sort((a, b) => b.value - a.value).slice(0, 10);
 
@@ -117,10 +119,11 @@ export function DashboardCamaras() {
       <div className="kpis">
         <div className="kpi"><small>Unidades con cámara</small><b>{visibles.length}</b></div>
         <div className="kpi"><small>Con 100% de visibilidad</small><b>{cien.length}</b></div>
-        <div className="kpi warn"><small>Con semanas obstruidas</small><b>{reincidentes.length}</b></div>
+        <div className="kpi warn"><small>Con semanas obstruidas</small><b>{conObstruccion}</b></div>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 12 }}>
-        <div className="card"><h3>Unidades por nivel de % de visibilidad</h3><BarList items={dist} /></div>
+        <div className="card"><h3>Unidades por nivel de % de visibilidad</h3>
+          <PieChart items={dist} titulo="Unidades por nivel de % de visibilidad" /></div>
         <div className="card"><h3>Estatus de visibilidad por semana</h3>
           <div style={{ display: 'grid', gap: 8 }}>
             {conteo.map((s) => {
@@ -138,11 +141,11 @@ export function DashboardCamaras() {
               );
             })}
           </div>
-          <small style={{ color: 'var(--muted)' }}>Verde destapada · dorado parcial · rojo obstruida · gris sin cálculo (revisión / taller)</small>
+          <small style={{ color: 'var(--muted)' }}>Verde destapada · dorado parcial · rojo obstruida · gris sin cálculo (revisión / taller / sin dato)</small>
         </div>
         <div className="card"><h3>Operadores con 100% de visibilidad</h3><BarList items={cien.map((c) => ({ label: c.operador, value: c.porcentaje }))} /></div>
         <div className="card"><h3>Operadores que más reinciden</h3><BarList items={reincidentes} tono="red" />
-          <small style={{ color: 'var(--muted)' }}>Número de semanas obstruidas</small></div>
+          <small style={{ color: 'var(--muted)' }}>Top 10 · número de semanas obstruidas</small></div>
       </div>
     </>
   );

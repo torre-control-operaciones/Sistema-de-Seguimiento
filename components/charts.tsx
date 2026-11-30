@@ -4,6 +4,60 @@ import type { CSSProperties } from 'react';
 
 export type BarItem = { label: string; value: number };
 
+const PALETA = [
+  '#3F73D6', '#639922', '#F5C04A', '#E24B4A', '#F4A261',
+  '#F26B9B', '#47C79B', '#8B5CF6', '#0EA5E9', '#14B8A6'
+];
+
+function coordCirculo(cx: number, cy: number, r: number, angulo: number) {
+  const rad = angulo * 2 * Math.PI - Math.PI / 2;
+  return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)] as const;
+}
+
+function sector(cx: number, cy: number, r: number, desde: number, hasta: number) {
+  if (hasta - desde >= 0.9999) {
+    return `M ${cx} ${cy} L ${cx} ${cy - r} A ${r} ${r} 0 1 1 ${cx - 0.01} ${cy - r} Z`;
+  }
+  const [x0, y0] = coordCirculo(cx, cy, r, desde);
+  const [x1, y1] = coordCirculo(cx, cy, r, hasta);
+  const grande = hasta - desde > 0.5 ? 1 : 0;
+  return `M ${cx} ${cy} L ${x0} ${y0} A ${r} ${r} 0 ${grande} 1 ${x1} ${y1} Z`;
+}
+
+/** Gráfica circular (pastel) con leyenda, sin librerías externas. */
+export function PieChart({ items, titulo }: { items: BarItem[]; titulo?: string }) {
+  const total = items.reduce((s, i) => s + Math.max(0, i.value), 0);
+  if (items.length === 0 || total === 0) return <div className="empty">Sin datos en el periodo.</div>;
+  let acumulado = 0;
+  const segmentos = items.map((i, idx) => {
+    const inicio = acumulado / total;
+    acumulado += Math.max(0, i.value);
+    const fin = acumulado / total;
+    return { ...i, inicio, fin, color: PALETA[idx % PALETA.length] };
+  });
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'center' }}>
+      <svg viewBox="0 0 180 180" width={190} height={190} role="img" aria-label={titulo || 'Gráfica circular'}>
+        {segmentos.map((s) => (
+          <path key={s.label} d={sector(90, 90, 86, s.inicio, s.fin)} fill={s.color} stroke="var(--panel)" strokeWidth={1.5}>
+            <title>{`${s.label}: ${s.value} (${Math.round((s.value / total) * 100)}%)`}</title>
+          </path>
+        ))}
+      </svg>
+      <div style={{ display: 'grid', gap: 6, flex: '1 1 200px', minWidth: 180 }}>
+        {segmentos.map((s) => (
+          <div key={s.label} style={{ display: 'grid', gridTemplateColumns: '12px 1fr auto auto', gap: 8, alignItems: 'center', fontSize: 12 }}>
+            <span style={{ width: 10, height: 10, borderRadius: 3, background: s.color }} />
+            <span style={{ color: 'var(--muted)' }}>{s.label}</span>
+            <b>{s.value}</b>
+            <small style={{ color: 'var(--muted)', minWidth: 34, textAlign: 'right' }}>{Math.round((s.value / total) * 100)}%</small>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function BarList({ items, tono = 'accent' }: { items: BarItem[]; tono?: 'accent' | 'gold' | 'red' }) {
   const max = Math.max(1, ...items.map((i) => i.value));
   const color = tono === 'gold' ? 'var(--gold)' : tono === 'red' ? 'var(--red)' : 'var(--accent)';
