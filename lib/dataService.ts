@@ -204,7 +204,11 @@ function fechaIncidencia(fecha: unknown, hora: unknown): string {
   if (/^\d+(\.\d+)?$/.test(h)) {
     const n = Number(h);
     if (n > 0 && n < 1) d = new Date(d.getTime() + n * 86400000);
-    else if (n >= 1) d = new Date(d.getTime() + n * 3600000);
+    else if (n >= 1) {
+      const hh = Math.floor(n / 100);
+      const mm = n % 100;
+      if (hh < 24 && mm < 60) d = new Date(d.getTime() + hh * 3600000 + mm * 60000);
+    }
   } else if (/^\d{1,2}:\d{2}/.test(h)) {
     const [hh, mm, ss] = h.split(':').map(Number);
     d = new Date(d.getTime() + (hh || 0) * 3600000 + (mm || 0) * 60000 + (ss || 0) * 1000);
@@ -482,12 +486,25 @@ class SupabaseDataService implements DataService {
   async getOperadores() { return (await this.paginar('operadores')) as unknown as Operador[]; }
   async getUnidades() { return (await this.paginar('unidades')) as unknown as Unidad[]; }
   async getIncidencias(desde?: string, hasta?: string) {
-    let q = this.sb().from('incidencias').select('*');
-    if (desde) q = q.gte('fecha', desde);
-    if (hasta) q = q.lte('fecha', hasta);
-    const { data, error } = await q.order('fecha', { ascending: false }).range(0, 499);
-    if (error) throw error;
-    return (data || []) as unknown as Incidencia[];
+    const salida: Incidencia[] = [];
+    const tam = 1000;
+    let offset = 0;
+    while (true) {
+      let q = this.sb().from('incidencias').select('*');
+      if (desde) q = q.gte('fecha', desde);
+      if (hasta) q = q.lte('fecha', hasta);
+      const { data, error } = await q
+        .order('fecha', { ascending: false })
+        .order('id', { ascending: true })
+        .range(offset, offset + tam - 1);
+      if (error) throw error;
+      const lote = (data || []) as unknown as Incidencia[];
+      salida.push(...lote);
+      if (lote.length < tam) break;
+      offset += tam;
+      if (offset >= 20000) break;
+    }
+    return salida;
   }
   async getSeguimientos(idIncidencia?: string) {
     let q = this.sb().from('seguimientos').select('*');
