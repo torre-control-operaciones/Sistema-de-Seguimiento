@@ -23,7 +23,7 @@ URL final: `https://torre-control-operaciones.github.io/Sistema-de-Seguimiento/`
 El SQL está dividido en **27 archivos pequeños** (`supabase/pasos/paso_01.sql` … `paso_27_diagnostico_lectura.sql`) porque el editor de Supabase corta consultas pegadas de más de ~3 KB. Cada archivo pesa menos de 3,1 KB y cabe de sobra. Ninguno contiene `DROP`, así que no aparece la advertencia destructiva.
 
 1. En el proyecto, abrir **SQL Editor** → **New query**.
-2. Para cada paso de instalación, del 01 al 14: **Ctrl+A → Supr**, pegar el contenido completo de `supabase/pasos/paso_NN.sql` y hacer **Run**. El paso 15 es opcional: solo se ejecuta cuando vayas a reemplazar la demostración por tus datos reales (sección 10). El paso 16 agrega `visibilidad_s47`. Los pasos 17 y 18 crean el mapa automático de cámaras (sección 10). El paso 19 elimina `region` de `camaras`. El paso 20 es opcional y recalcula el `%` guardado en `camaras`. El paso 21 es opcional y crea las unidades que falten antes de aplicar el mapa (sección 10). El paso 22 es opcional y agrega encabezados faltantes a `imp_camaras` si el CSV dice que no están presentes (sección 10). El paso 23 agrega los encabezados **exactos** del archivo `Camaras.csv`. Los pasos 24 y 25 crean la tabla temporal y el mapa para `Unidades.csv` (sección 10). El paso 26 asegura perfiles activos y permisos de lectura si la app no muestra los datos (sección 7). El paso 27 es un diagnóstico de lectura que no requiere pegar UUID (sección 7). Todos se ejecutan una sola vez.
+2. Para cada paso de instalación, del 01 al 14: **Ctrl+A → Supr**, pegar el contenido completo de `supabase/pasos/paso_NN.sql` y hacer **Run**. El paso 15 es opcional: solo se ejecuta cuando vayas a reemplazar la demostración por tus datos reales (sección 10). El paso 16 agrega `visibilidad_s47`. Los pasos 17 y 18 crean el mapa automático de cámaras (sección 10). El paso 19 elimina `region` de `camaras`. El paso 20 es opcional y recalcula el `%` guardado en `camaras`. El paso 21 es opcional y crea las unidades que falten antes de aplicar el mapa (sección 10). El paso 22 es opcional y agrega encabezados faltantes a `imp_camaras` si el CSV dice que no están presentes (sección 10). El paso 23 agrega los encabezados **exactos** del archivo `Camaras.csv`. Los pasos 24 y 25 crean la tabla temporal y el mapa para `Unidades.csv` (sección 10). Los pasos 31 a 34 crean la tabla de importación `imp_incidencias` con los 18 títulos de Incidencias, agregan las columnas nuevas a `incidencias`, crean las funciones de fecha/hora/coordenadas y aplican el mapa (sección 10). El paso 26 asegura perfiles activos y permisos de lectura si la app no muestra los datos (sección 7). El paso 27 es un diagnóstico de lectura que no requiere pegar UUID (sección 7). Todos se ejecutan una sola vez.
 3. Cada archivo empieza con `reset role;`: aunque el editor tenga activo el rol `authenticated`, esa primera línea lo devuelve a `postgres` y evita el error `42501: permission denied for schema public`. No hace falta tocar el selector de rol.
 4. Espera a que diga `Success` antes de pasar al siguiente. Si un paso falla, repítelo; no borra nada.
 5. Al terminar, verifica con `select count(*) from public.incidencias;` → debe dar `150`.
@@ -260,6 +260,24 @@ select id_eco, estatus from public.unidades where id_eco = 'T-1001';
   - El dashboard muestra únicamente las 7 semanas reales (`S40` a `S46`). `S47` no se muestra mientras no exista en el CSV.
   - Orden recomendado: ejecutar `paso_18` actualizado (inserta y actualiza), después `paso_21` (crea `T-1013` y `T-1014` y vuelve a aplicar el mapa) y al final `paso_20` (recalcula el `%` guardado). La app siempre recalcula al mostrar, pero estos pasos dejan la base consistente.
 - `camaras` **ya no tiene columna `region`** (paso 19) y el dashboard de cámaras ya no muestra el filtro de región. Las demás tablas conservan su `region`.
+
+#### Mapa automático para incidencias (hoja `Incidencias`, sin renombrar encabezados)
+
+Ejecuta una vez `paso_31_crea_imp_incidencias.sql`, `paso_32_columnas_incidencias.sql` y `paso_33_funciones_incidencias.sql`. Después:
+
+1. **Table Editor → `public.imp_incidencias` → Import data from CSV**. Primero exporta la hoja `Incidencias` a **CSV** (Excel: *Archivo → Guardar como → CSV UTF-8*) y súbela tal cual. Los 18 títulos solicitados son:
+
+   ```text
+   OPERADOR, NO. EMPLEADO, FECHA, HORA, INCIDENCIA, UNIDAD, REMOLQUE 1, REMOLQUE 2,
+   UBICACION, COORDENADAS, TIPO DE CONTACTO, ¿CONTESTO?, QUIEN DETECTA, COMENTARIOS,
+   NO. DE SINIESTRO, AJUSTADOR, RESPONSABILIDAD, GENERA COSTO
+   ```
+
+   La tabla también incluye `DESEMPEÑO DISCIPLINARIO` y `CARGO A CUENTA DE` solo para que el archivo original entre sin editar: `DESEMPEÑO DISCIPLINARIO` **no se guarda** en `incidencias` y `CARGO A CUENTA DE` alimenta el campo **`GENERA COSTO`**.
+
+2. En SQL Editor abre `supabase/pasos/paso_34_aplica_mapa_incidencias.sql`, **Ctrl+A → Supr**, pega el contenido completo y haz **Run**. Es un script (no una función): inserta y actualiza `public.incidencias` y termina mostrando `total_incidencias`.
+
+3. El mapa convierte `FECHA` (serial de Excel, `dd/mm/aaaa` o ISO) y `HORA` (fracción de día, `HH:MM` o entero `HHMM` como `134`/`2029`; los valores inválidos se ignoran) a `timestamptz`, toma latitud/longitud de `COORDENADAS` y genera un `id_externo` estable (`INC-` + hash) para no duplicar. De `COORDENADAS` solo se aceptan pares `lat, lng` dentro de México (lat 14–33, lng −118 a −86): los IDs numéricos y textos sueltos se guardan como `NULL` para que el mapa no muestre puntos falsos. Es repetible: actualiza las filas existentes por `id_externo`. No reemplaza los encabezados internos de `public.incidencias`, así que el dashboard, la ficha 360 y los cierres siguen funcionando.
 
 Si tu CSV de seguimientos trae el identificador externo de la incidencia en vez del UUID, crea una tabla temporal en SQL Editor:
 
