@@ -109,10 +109,6 @@ export const demoCamaras: Camara[] = demoUnidades.map((u, i) => {
     id: 'CAM-' + String(i + 1).padStart(3, '0'),
     id_eco: u.id_eco,
     operador: demoOperadores[i % demoOperadores.length].nombre,
-    region: demoOperadores[i % demoOperadores.length].base === 'Querétaro' ? 'Bajío'
-      : demoOperadores[i % demoOperadores.length].base === 'Monterrey' ? 'Norte'
-      : demoOperadores[i % demoOperadores.length].base === 'Guadalajara' ? 'Pacífico'
-      : demoOperadores[i % demoOperadores.length].base === 'Mérida' ? 'Sur' : 'Centro',
     semanas,
     porcentaje
   };

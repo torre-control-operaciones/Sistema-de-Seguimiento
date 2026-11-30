@@ -84,7 +84,6 @@ export interface Camara {
   id: string;
   id_eco: string;
   operador: string;
-  region: string;
   semanas: string[];
   porcentaje: number;
 }
