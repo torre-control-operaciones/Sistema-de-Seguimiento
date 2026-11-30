@@ -11,10 +11,27 @@ function enPeriodo(fecha: string, periodo: FiltrosDash['periodo']) {
   return new Date(fecha).getTime() >= Date.now() - dias * 86400000;
 }
 
-const TIPOS_INCIDENCIA = [
-  'Percance', 'Robo consumado', 'Robo parcial', 'Cristalazo',
-  'Volcadura', 'Vandalismo', 'Siniestro con costo', 'Robo'
-];
+const PALABRAS_CRITICAS = ['robo', 'volcadura', 'percance'];
+const OPERADORES_IGNORADOS = new Set(['', '-', '—', 'nd', 'n/d', 'n/a', 'estacionado', 'sin operador', 'sin dato']);
+
+function esCritica(tipo: string) {
+  const t = (tipo || '').toLowerCase();
+  return PALABRAS_CRITICAS.some((p) => t.includes(p));
+}
+
+function enRango(fecha: string, inicio: Date, fin: Date) {
+  const t = new Date(fecha).getTime();
+  return Number.isFinite(t) && t >= inicio.getTime() && t <= fin.getTime();
+}
+
+// Comparativo anual: "2025" = 30 jun 2025 - 29 jun 2026; "2026" = 30 jun 2026 - 29 jun 2027.
+// Se usan componentes UTC porque la importación guarda fecha+hora tal como vienen en el archivo.
+const PERIODO_2025 = { inicio: new Date(Date.UTC(2025, 5, 30)), fin: new Date(Date.UTC(2026, 5, 29, 23, 59, 59, 999)) };
+const PERIODO_2026 = { inicio: new Date(Date.UTC(2026, 5, 30)), fin: new Date(Date.UTC(2027, 5, 29, 23, 59, 59, 999)) };
+
+function operadorValido(nombre: string) {
+  return !OPERADORES_IGNORADOS.has((nombre || '').trim().toLowerCase());
+}
 
 export function DashboardIncidencias() {
   const [datos, setDatos] = useState<Incidencia[]>([]);
@@ -26,29 +43,80 @@ export function DashboardIncidencias() {
     return () => { vivo = false; };
   }, []);
 
-  const rows = useMemo(() => datos.filter((i) =>
-    enPeriodo(i.fecha, f.periodo) && (f.region === 'Todas' || i.region === f.region)
-  ), [datos, f]);
+  // base = todo el historial (respetando región); rows = además filtrado por periodo.
+  const base = useMemo(
+    () => datos.filter((i) => f.region === 'Todas' || i.region === f.region),
+    [datos, f.region]
+  );
+  const rows = useMemo(() => base.filter((i) => enPeriodo(i.fecha, f.periodo)), [base, f.periodo]);
 
-  const porTipo = TIPOS_INCIDENCIA.map((t) => ({ label: t, value: rows.filter((i) => i.tipo === t).length }));
+  const porTipo = useMemo(() => {
+    const m = new Map<string, number>();
+    rows.forEach((i) => {
+      const tipo = (i.tipo || '').trim() || 'Sin tipo';
+      m.set(tipo, (m.get(tipo) ?? 0) + 1);
+    });
+    return Array.from(m, ([label, value]) => ({ label, value }))
+      .sort((a, b) => b.value - a.value || a.label.localeCompare(b.label))
+      .slice(0, 10);
+  }, [rows]);
+
   const abiertas = rows.filter((i) => i.estatus === 'abierta').length;
-  const criticas = rows.filter((i) => ['Robo consumado', 'Volcadura', 'Percance'].includes(i.tipo)).length;
-  const corredores = Array.from(new Set(rows.map((i) => i.corredor).filter(Boolean))).map((c) => ({
-    label: c as string,
-    value: rows.filter((i) => i.corredor === c && ['Robo consumado', 'Volcadura', 'Percance'].includes(i.tipo)).length
-  })).sort((a, b) => b.value - a.value).slice(0, 10);
-  const top = Array.from(new Set(rows.map((i) => i.operador))).map((o) => ({
-    label: o as string, value: rows.filter((i) => i.operador === o).length
-  })).sort((a, b) => b.value - a.value).slice(0, 10);
-  const meses = Array.from({ length: 12 }, (_, k) => {
-    const d = new Date(2025, 11 + k, 1);
-    const lbl = d.toLocaleString('es-MX', { month: 'short' });
-    return {
-      mes: lbl,
-      a: datos.filter((i) => new Date(i.fecha).getFullYear() === 2025 && new Date(i.fecha).getMonth() === d.getMonth()).length,
-      b: datos.filter((i) => new Date(i.fecha).getFullYear() === 2026 && new Date(i.fecha).getMonth() === d.getMonth()).length
-    };
-  });
+  const criticas = rows.filter((i) => esCritica(i.tipo)).length;
+
+  const corredores = useMemo(() => {
+    const m = new Map<string, number>();
+    rows.forEach((i) => {
+      if (!esCritica(i.tipo)) return;
+      const clave = (i.corredor || i.ubicacion || '').trim();
+      if (!clave) return;
+      m.set(clave, (m.get(clave) ?? 0) + 1);
+    });
+    return Array.from(m, ([label, value]) => ({ label, value }))
+      .sort((a, b) => b.value - a.value || a.label.localeCompare(b.label))
+      .slice(0, 10);
+  }, [rows]);
+
+  // Top 10 por total histórico (sin duplicar por mayúsculas/espacios).
+  const top = useMemo(() => {
+    const m = new Map<string, { label: string; value: number }>();
+    base.forEach((i) => {
+      const nombre = (i.operador || '').trim();
+      if (!operadorValido(nombre)) return;
+      const clave = nombre.toLowerCase();
+      const actual = m.get(clave);
+      if (actual) actual.value += 1;
+      else m.set(clave, { label: nombre, value: 1 });
+    });
+    return Array.from(m.values())
+      .sort((a, b) => b.value - a.value || a.label.localeCompare(b.label))
+      .slice(0, 10);
+  }, [base]);
+
+  const meses = useMemo(() => {
+    const del2025 = base.filter((i) => enRango(i.fecha, PERIODO_2025.inicio, PERIODO_2025.fin));
+    const del2026 = base.filter((i) => enRango(i.fecha, PERIODO_2026.inicio, PERIODO_2026.fin));
+    const cuenta = (lista: Incidencia[], mes: number) =>
+      lista.reduce((s, i) => s + (new Date(i.fecha).getUTCMonth() === mes ? 1 : 0), 0);
+    return Array.from({ length: 12 }, (_, k) => {
+      const mes = (6 + k) % 12; // jul -> jun
+      return {
+        mes: new Date(2026, mes, 1).toLocaleString('es-MX', { month: 'short' }),
+        a: cuenta(del2025, mes),
+        b: cuenta(del2026, mes)
+      };
+    });
+  }, [base]);
+
+  const puntosGeo = rows
+    .filter((i) => {
+      const lat = Number(i.lat);
+      const lng = Number(i.lng);
+      // Solo coordenadas reales dentro de Mexico (descarta IDs y textos sueltos).
+      return Number.isFinite(lat) && Number.isFinite(lng)
+        && lat >= 14 && lat <= 33 && lng >= -118 && lng <= -86;
+    })
+    .map((i) => ({ lat: Number(i.lat), lng: Number(i.lng), label: `${i.tipo} · ${i.operador}` }));
 
   return (
     <>
@@ -61,19 +129,30 @@ export function DashboardIncidencias() {
       <div className="kpis" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(110px,1fr))' }}>
         {porTipo.map((t) => <div className="kpi" key={t.label}><small>{t.label}</small><b>{t.value}</b></div>)}
       </div>
+
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 12 }}>
         <div className="card"><h3>Incidencias por tipo</h3><BarList items={porTipo} /></div>
         <div className="card"><h3>Comparativo anual por mes</h3>
           {f.comparativo
-            ? <><MonthlyCompare data={meses} /><small style={{ color: 'var(--muted)' }}>Azul 2025 · dorado 2026</small></>
+            ? <><MonthlyCompare data={meses} /><small style={{ color: 'var(--muted)' }}>Azul 2025 (30 jun 2025 – 29 jun 2026) · dorado 2026 (30 jun 2026 – 29 jun 2027)</small></>
             : <div className="empty">Comparativo desactivado. Actívalo con el filtro «Comparativo anual».</div>}
         </div>
-        <div className="card"><h3>Mapa de calor geográfico</h3>
-          <GeoBubbles puntos={rows.map((i) => ({ lat: i.lat, lng: i.lng, label: `${i.tipo} · ${i.operador}` }))} /></div>
+      </div>
+
+      <div className="card" style={{ marginTop: 12 }}>
+        <h3>Mapa de calor geográfico</h3>
+        <GeoBubbles puntos={puntosGeo} />
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 12, marginTop: 12 }}>
         <div className="card"><h3>Incidencias críticas por corredor</h3><BarList items={corredores} tono="red" /></div>
         <div className="card"><h3>Día de la semana por bloque horario</h3>
           <WeekHourHeat fechas={rows.map((i) => i.fecha)} /></div>
-        <div className="card"><h3>10 operadores con más incidencias</h3><BarList items={top} tono="gold" /></div>
+      </div>
+
+      <div className="card" style={{ marginTop: 12 }}>
+        <h3>10 operadores con más incidencias</h3>
+        <BarList items={top} tono="gold" />
       </div>
     </>
   );

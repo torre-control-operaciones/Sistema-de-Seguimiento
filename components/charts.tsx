@@ -139,8 +139,8 @@ export function WeekHourHeat({ fechas }: { fechas: string[] }) {
   const m = Array.from({ length: DIAS.length }, () => Array(BLOQUES.length).fill(0));
   fechas.forEach((f) => {
     const d = new Date(f);
-    const dia = (d.getDay() + 6) % 7;
-    const bloque = Math.min(7, Math.floor(d.getHours() / 3));
+    const dia = (d.getUTCDay() + 6) % 7;
+    const bloque = Math.min(7, Math.floor(d.getUTCHours() / 3));
     m[dia][bloque] += 1;
   });
   const max = Math.max(1, ...m.flat());
