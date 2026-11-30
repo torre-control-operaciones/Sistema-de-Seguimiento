@@ -10,11 +10,13 @@ const TIPOS_SCORECARD = [
   'Robo consumado', 'Robo parcial', 'Cristalazo', 'Volcadura', 'Vandalismo'
 ];
 
-export default function Ficha360View({ id, rol, coordinador }: { id: string; rol: Rol; coordinador: string }) {
+export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = false }: {
+  id: string; rol: Rol; coordinador: string; abrirFormInicial?: boolean
+}) {
   const [op, setOp] = useState<Operador | null>(null);
   const [incidencias, setIncidencias] = useState<Incidencia[]>([]);
   const [seguimientos, setSeguimientos] = useState<Seguimiento[]>([]);
-  const [abrirForm, setAbrirForm] = useState(false);
+  const [abrirForm, setAbrirForm] = useState(abrirFormInicial);
   const [cerrarId, setCerrarId] = useState('');
   const [msg, setMsg] = useState('');
   const [form, setForm] = useState({
@@ -22,6 +24,8 @@ export default function Ficha360View({ id, rol, coordinador }: { id: string; rol
     validacion: 'coincide' as Seguimiento['validacion'], siguiente: '', responsable: '', limite: ''
   });
   const [cierre, setCierre] = useState({ causa: '', accion: '', validacion: '' });
+
+  useEffect(() => { setAbrirForm(abrirFormInicial); }, [abrirFormInicial]);
 
   useEffect(() => {
     let vivo = true;
@@ -31,9 +35,11 @@ export default function Ficha360View({ id, rol, coordinador }: { id: string; rol
       dataService.getSeguimientos()
     ]).then(([ops, incs, segs]) => {
       if (!vivo) return;
-      setOp(ops.find((o) => o.id === id) || ops[0] || null);
-      setIncidencias(incs.filter((i) => i.id_operador === id));
-      setSeguimientos(segs.filter((s) => incs.some((i) => i.id === s.id_incidencia && i.id_operador === id)));
+      const elegido = ops.find((o) => o.id === id) || ops[0] || null;
+      const idReal = elegido?.id || id;
+      setOp(elegido);
+      setIncidencias(incs.filter((i) => i.id_operador === idReal));
+      setSeguimientos(segs.filter((s) => incs.some((i) => i.id === s.id_incidencia && i.id_operador === idReal)));
     });
     return () => { vivo = false; };
   }, [id]);
@@ -50,12 +56,8 @@ export default function Ficha360View({ id, rol, coordinador }: { id: string; rol
 
   if (!op) return <div className="empty">Cargando ficha del operador…</div>;
 
-  const puedeEscribir = rol !== 'gerencia';
-  const esSupervisor = rol === 'supervisor';
-
   async function guardar(e: FormEvent) {
     e.preventDefault();
-    if (!puedeEscribir) return;
     if (!form.version.trim()) { setMsg('La versión del operador es obligatoria.'); return; }
     const abierta = incidencias.find((i) => i.estatus === 'abierta');
     if (!abierta) { setMsg('No hay incidencia abierta para asociar el seguimiento.'); return; }
@@ -85,14 +87,13 @@ export default function Ficha360View({ id, rol, coordinador }: { id: string; rol
   }
 
   async function cerrar() {
-    if (!esSupervisor) return;
     if (!cierre.causa.trim() || !cierre.accion.trim() || !cierre.validacion.trim()) {
-      setMsg('Para cerrar se requieren causa raíz, acción correctiva y validación del supervisor.');
+      setMsg('Para cerrar se requieren causa raíz, acción correctiva y validación del coordinador.');
       return;
     }
     await dataService.cerrarIncidencia(cerrarId, cierre.causa, cierre.accion, cierre.validacion);
     setCerrarId('');
-    setMsg('Incidencia cerrada con validación del supervisor.');
+    setMsg('Incidencia cerrada con validación del coordinador.');
   }
 
   return (
@@ -109,7 +110,7 @@ export default function Ficha360View({ id, rol, coordinador }: { id: string; rol
           <button className="btn ghost" onClick={() => window.alert('Llamar al operador: ' + op.telefono)}>
             <Icon name="i-user" />Llamar
           </button>
-          <button className="btn primary" disabled={!puedeEscribir} onClick={() => setAbrirForm(!abrirForm)}>
+          <button className="btn primary" onClick={() => setAbrirForm(!abrirForm)}>
             <Icon name="i-plus" />Nuevo seguimiento
           </button>
         </div>
@@ -123,7 +124,7 @@ export default function Ficha360View({ id, rol, coordinador }: { id: string; rol
         </div>
       </div>
 
-      {abrirForm && puedeEscribir && (
+      {abrirForm && (
         <form className="card" style={{ marginBottom: 14 }} onSubmit={guardar}>
           <h3>Nuevo seguimiento (solo se agrega)</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 10 }}>
@@ -186,7 +187,7 @@ export default function Ficha360View({ id, rol, coordinador }: { id: string; rol
                 <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                   {s.paso_protocolo} · ¿Contestó? {s.contesto ? 'Sí' : 'No'} · Cumple {s.cumple ? 'Sí' : 'No'} · Validación: {s.validacion}
                 </div>
-                {inc && inc.estatus === 'abierta' && esSupervisor && (
+                {inc && inc.estatus === 'abierta' && (
                   <div style={{ marginTop: 8 }}>
                     <button className="btn ghost" onClick={() => setCerrarId(inc.id)}>Cerrar incidencia</button>
                     {cerrarId === inc.id && (
@@ -195,7 +196,7 @@ export default function Ficha360View({ id, rol, coordinador }: { id: string; rol
                           onChange={(e) => setCierre({ ...cierre, causa: e.target.value })} /></label>
                         <label className="field"><input placeholder="Acción correctiva" value={cierre.accion}
                           onChange={(e) => setCierre({ ...cierre, accion: e.target.value })} /></label>
-                        <label className="field"><input placeholder="Validación del supervisor" value={cierre.validacion}
+                        <label className="field"><input placeholder="Validación del coordinador" value={cierre.validacion}
                           onChange={(e) => setCierre({ ...cierre, validacion: e.target.value })} /></label>
                         <button className="btn primary" onClick={cerrar}>Confirmar cierre</button>
                         <small style={{ color: 'var(--muted)' }}>{msg}</small>

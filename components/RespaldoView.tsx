@@ -41,17 +41,12 @@ export default function RespaldoView({ rol }: { rol: Rol }) {
   const [ocupado, setOcupado] = useState(false);
 
   useEffect(() => {
-    if (rol !== 'supervisor') return;
     let vivo = true;
     Promise.all([dataService.exportarTablas(), dataService.ultimoRespaldo()])
       .then(([t, u]) => { if (vivo) { setTablas(t); setUltimo(u); } })
       .catch((e) => { if (vivo) setMsg(e instanceof Error ? e.message : 'No se pudo leer el respaldo.'); });
     return () => { vivo = false; };
   }, [rol]);
-
-  if (rol !== 'supervisor') {
-    return <div className="empty">La pantalla de Respaldo es exclusiva del supervisor.</div>;
-  }
 
   const dias = diasDesde(ultimo);
   const alerta = dias === null || dias > 7;

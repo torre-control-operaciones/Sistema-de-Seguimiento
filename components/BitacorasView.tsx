@@ -13,7 +13,7 @@ function badgeSem(s: Semaforo) {
   return <span className={cls}>{icon} {s[0].toUpperCase() + s.slice(1)}</span>;
 }
 
-export default function BitacorasView({ onOpen }: { onOpen: (id: string) => void }) {
+export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirForm?: boolean) => void }) {
   const [rows, setRows] = useState<Operador[]>([]);
   const [q, setQ] = useState('');
   const [periodo, setPeriodo] = useState<'30' | '90' | '365'>('30');
@@ -82,7 +82,7 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string) => void
             <option value="nombre">Nombre</option>
           </select>
         </label>
-        <button className="btn primary" onClick={() => onOpen(rows[0]?.id || '')}>
+        <button className="btn primary" onClick={() => onOpen(rows[0]?.id || '', true)}>
           <Icon name="i-plus" />Nuevo seguimiento
         </button>
       </div>

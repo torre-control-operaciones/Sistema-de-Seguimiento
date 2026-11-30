@@ -27,10 +27,6 @@ export default function NuevaIncidenciaView({ rol, onListo }: { rol: Rol; onList
     return () => { vivo = false; };
   }, []);
 
-  if (rol === 'gerencia') {
-    return <div className="empty">La gerencia tiene acceso de solo lectura.</div>;
-  }
-
   async function guardar(e: FormEvent) {
     e.preventDefault();
     if (!form.id_operador || !form.tipo) {

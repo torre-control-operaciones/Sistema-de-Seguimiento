@@ -122,10 +122,8 @@ export default function UnidadesView({ rol }: { rol: Rol }) {
             <h3>Foto de la unidad</h3>
             {sel.foto && <img src={sel.foto} alt={'Foto de ' + sel.id_eco}
               style={{ maxWidth: 320, width: '100%', borderRadius: 'var(--r-md)', marginBottom: 10 }} />}
-            {rol !== 'gerencia'
-              ? <label className="btn ghost"><Icon name="i-plus" />Cargar imagen
-                  <input type="file" accept="image/*" hidden onChange={subir} /></label>
-              : <span className="chip">Solo lectura</span>}
+            <label className="btn ghost"><Icon name="i-plus" />Cargar imagen
+              <input type="file" accept="image/*" hidden onChange={subir} /></label>
             <small style={{ display: 'block', marginTop: 8, color: 'var(--muted)' }}>{msg}</small>
           </div>
         </div>

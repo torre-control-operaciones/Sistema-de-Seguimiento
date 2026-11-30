@@ -263,7 +263,7 @@ export function DashboardProveedor() {
         </table>
       </div>
       <small style={{ display: 'block', marginTop: 8, color: 'var(--muted)' }}>
-        Metas y pesos editables en demostración; en producción se guardan con rol de supervisor.
+        Metas y pesos editables en demostración; en producción se guardan con usuario activo.
       </small>
     </>
   );

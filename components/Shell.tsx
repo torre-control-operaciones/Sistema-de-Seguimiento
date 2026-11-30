@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { Icon, IconSprite } from './Icons';
 import Login from './Login';
 import BitacorasView from './BitacorasView';
@@ -30,9 +29,8 @@ const VIEWS: Record<string, { t: string; s: string; l: string }> = {
 };
 
 const ROLES: Record<string, string> = {
-  coordinador: 'Coordinador',
-  supervisor: 'Supervisor',
-  gerencia: 'Gerencia (solo lectura)'
+  coordinador: 'Coordinación',
+  gerencia: 'Gerencia'
 };
 
 const SUB = [
@@ -44,14 +42,14 @@ const SUB = [
 ];
 
 function Vista({
-  view, fichaId, rol, coordinador, onOpen, onListo
+  view, fichaId, rol, coordinador, abrirForm, onOpen, onListo
 }: {
-  view: string; fichaId: string; rol: AuthUser['rol']; coordinador: string;
-  onOpen: (id: string) => void; onListo: () => void;
+  view: string; fichaId: string; rol: AuthUser['rol']; coordinador: string; abrirForm: boolean;
+  onOpen: (id: string, abrirForm?: boolean) => void; onListo: () => void;
 }) {
   switch (view) {
     case 'bitacoras': return <BitacorasView onOpen={onOpen} />;
-    case 'ficha': return <Ficha360View id={fichaId} rol={rol} coordinador={coordinador} />;
+    case 'ficha': return <Ficha360View id={fichaId} rol={rol} coordinador={coordinador} abrirFormInicial={abrirForm} />;
     case 'nueva-incidencia': return <NuevaIncidenciaView rol={rol} onListo={onListo} />;
     case 'unidades': return <UnidadesView rol={rol} />;
     case 'respaldo': return <RespaldoView rol={rol} />;
@@ -65,10 +63,11 @@ function Vista({
 }
 
 export default function Shell({ initialView = 'bitacoras' }: { initialView?: string }) {
-  const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [cargando, setCargando] = useState(true);
   const [view, setView] = useState(initialView);
   const [fichaId, setFichaId] = useState('');
+  const [abrirForm, setAbrirForm] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [dashOpen, setDashOpen] = useState(initialView.startsWith('d-'));
@@ -84,7 +83,9 @@ export default function Shell({ initialView = 'bitacoras' }: { initialView?: str
 
   useEffect(() => {
     let vivo = true;
-    currentUser().then((u) => { if (vivo) setUser(u); });
+    currentUser()
+      .then((u) => { if (vivo) { setUser(u); setCargando(false); } })
+      .catch(() => { if (vivo) setCargando(false); });
     const params = new URLSearchParams(window.location.search);
     const id = params.get('id');
     if (id) { if (vivo) setFichaId(id); }
@@ -136,18 +137,24 @@ export default function Shell({ initialView = 'bitacoras' }: { initialView?: str
     setView(id);
     setMobileOpen(false);
     if (id.startsWith('d-')) setDashOpen(true);
-    if (id !== 'ficha') router.push('/');
   }
 
-  function abrirFicha(id: string) {
+  function abrirFicha(id: string, conFormulario = false) {
     setFichaId(id);
+    setAbrirForm(conFormulario);
     setView('ficha');
-    router.push('/operador?id=' + encodeURIComponent(id));
+    setMobileOpen(false);
   }
 
   async function salir() {
     await signOut();
     setUser(null);
+  }
+
+  if (cargando) {
+    return <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: 'var(--navy)', color: '#fff' }}>
+      Cargando…
+    </div>;
   }
 
   if (!user) return <Login onLogin={setUser} />;
@@ -185,12 +192,10 @@ export default function Shell({ initialView = 'bitacoras' }: { initialView?: str
                 onClick={() => go('unidades')}>
                 <Icon name="i-truck" /><span className="lbl">Unidades</span>
               </li>
-              {user.rol === 'supervisor' && (
-                <li className={'nav-item' + (view === 'respaldo' ? ' active' : '')} data-view="respaldo"
-                  onClick={() => go('respaldo')}>
-                  <Icon name="i-share" /><span className="lbl">Respaldo</span>
-                </li>
-              )}
+              <li className={'nav-item' + (view === 'respaldo' ? ' active' : '')} data-view="respaldo"
+                onClick={() => go('respaldo')}>
+                <Icon name="i-share" /><span className="lbl">Respaldo</span>
+              </li>
               <li className={'nav-item' + (dashOpen ? ' open' : '')} id="dashParent"
                 onClick={() => setDashOpen(!dashOpen)}>
                 <Icon name="i-chart" /><span className="lbl">Dashboard</span>
@@ -238,19 +243,18 @@ export default function Shell({ initialView = 'bitacoras' }: { initialView?: str
           <section className="panel">
             <div className="quick" aria-label="Acciones rápidas">
               <button className="main" id="qNew" aria-label="Nueva incidencia"
-                onClick={() => user.rol === 'gerencia'
-                  ? avisar('La gerencia tiene acceso de solo lectura')
-                  : go('nueva-incidencia')}>
+                onClick={() => go('nueva-incidencia')}>
                 <Icon name="i-folder" />
               </button>
-              <button className="q" id="qAdd" aria-label="Nuevo seguimiento" onClick={() => avisar('Nuevo seguimiento: próximamente')}>
+              <button className="q" id="qAdd" aria-label="Nuevo seguimiento"
+                onClick={() => abrirFicha('', true)}>
                 <Icon name="i-plus" />
               </button>
               <button className="q" id="qFilter" aria-label="Filtros" onClick={() => avisar('Filtros: próximamente')}>
                 <Icon name="i-target" />
               </button>
               <button className="q" id="qExport" aria-label="Exportar"
-                onClick={() => user.rol === 'supervisor' ? go('respaldo') : avisar('Exportar CSV: solo supervisor')}>
+                onClick={() => go('respaldo')}>
                 <Icon name="i-share" />
               </button>
               <div className="vlabel" id="vlabel">{v.l}</div>
@@ -267,7 +271,7 @@ export default function Shell({ initialView = 'bitacoras' }: { initialView?: str
               </div>
               <div id="view">
                 <Vista view={view} fichaId={fichaId} rol={user.rol} coordinador={user.nombre}
-                  onOpen={abrirFicha} onListo={() => go('bitacoras')} />
+                  abrirForm={abrirForm} onOpen={abrirFicha} onListo={() => go('bitacoras')} />
               </div>
             </div>
           </section>
