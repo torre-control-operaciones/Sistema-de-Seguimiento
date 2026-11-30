@@ -43,7 +43,7 @@ const LATENCIA_MS = 4000;
 const RESPALDO_KEY = 'sp_ultimo_respaldo';
 
 /** Semanas de visibilidad admitidas. El % se calcula aquí, no se exige en el CSV. */
-export const SEMANAS_CAMARA = Array.from({ length: 8 }, (_, i) => 'visibilidad_s' + (40 + i));
+export const SEMANAS_CAMARA = Array.from({ length: 7 }, (_, i) => 'visibilidad_s' + (40 + i));
 
 export const ESTADOS_CAMARA = {
   positivo: 'Destapada',
@@ -66,13 +66,13 @@ function estadoVisibilidad(v: unknown): string {
 
 function aCamara(f: Fila): Camara {
   const semanas = SEMANAS_CAMARA.map((c) => estadoVisibilidad(f[c]));
-  const contadas = semanas.filter((s) =>
-    s === ESTADOS_CAMARA.positivo || s === ESTADOS_CAMARA.parcial || s === ESTADOS_CAMARA.negativo
-  );
-  const positivas = contadas.filter((s) => s === ESTADOS_CAMARA.positivo).length;
-  const parciales = contadas.filter((s) => s === ESTADOS_CAMARA.parcial).length;
-  const calculado = contadas.length
-    ? Math.max(0, Math.min(100, Math.round(100 * (positivas + parciales * 0.5) / contadas.length)))
+  // Regla: Destapada suma, Obstruida resta. Parcial, taller, revisión, "sin dato"
+  // y vacíos no se contabilizan. El resultado puede ser negativo.
+  const destapadas = semanas.filter((s) => s === ESTADOS_CAMARA.positivo).length;
+  const obstruidas = semanas.filter((s) => s === ESTADOS_CAMARA.negativo).length;
+  const evaluadas = destapadas + obstruidas;
+  const calculado = evaluadas
+    ? Math.max(-100, Math.min(100, Math.round((100 * (destapadas - obstruidas)) / evaluadas)))
     : Number(f.porcentaje) || 0;
   return {
     id: String(f.id ?? ''),
