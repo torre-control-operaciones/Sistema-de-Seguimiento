@@ -42,16 +42,16 @@ const SUB = [
 ];
 
 function Vista({
-  view, fichaId, rol, coordinador, abrirForm, onOpen, onListo
+  view, fichaId, rol, coordinador, usuario, abrirForm, onOpen, onListo
 }: {
-  view: string; fichaId: string; rol: AuthUser['rol']; coordinador: string; abrirForm: boolean;
+  view: string; fichaId: string; rol: AuthUser['rol']; coordinador: string; usuario: AuthUser; abrirForm: boolean;
   onOpen: (id: string, abrirForm?: boolean) => void; onListo: () => void;
 }) {
   switch (view) {
     case 'bitacoras': return <BitacorasView onOpen={onOpen} />;
     case 'ficha': return <Ficha360View id={fichaId} rol={rol} coordinador={coordinador} abrirFormInicial={abrirForm} />;
     case 'nueva-incidencia': return <NuevaIncidenciaView rol={rol} onListo={onListo} />;
-    case 'unidades': return <UnidadesView rol={rol} />;
+    case 'unidades': return <UnidadesView rol={rol} usuario={{ email: usuario.username, id: usuario.id }} />;
     case 'respaldo': return <RespaldoView rol={rol} />;
     case 'd-incidencias': return <DashboardIncidencias />;
     case 'd-camaras': return <DashboardCamaras />;
@@ -270,7 +270,7 @@ export default function Shell({ initialView = 'bitacoras' }: { initialView?: str
                 <span className="chip on">30 días</span><span className="chip">Región: Todas</span>
               </div>
               <div id="view">
-                <Vista view={view} fichaId={fichaId} rol={user.rol} coordinador={user.nombre}
+                <Vista view={view} fichaId={fichaId} rol={user.rol} coordinador={user.nombre} usuario={user}
                   abrirForm={abrirForm} onOpen={abrirFicha} onListo={() => go('bitacoras')} />
               </div>
             </div>

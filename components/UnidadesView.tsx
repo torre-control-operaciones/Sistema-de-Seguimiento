@@ -30,7 +30,7 @@ async function comprimir(file: File): Promise<string> {
   return salida;
 }
 
-export default function UnidadesView({ rol }: { rol: Rol }) {
+export default function UnidadesView({ rol, usuario }: { rol: Rol; usuario?: { email: string; id: string } }) {
   const [unidades, setUnidades] = useState<Unidad[]>([]);
   const [q, setQ] = useState('');
   const [estatus, setEstatus] = useState('Todos');
@@ -77,9 +77,10 @@ export default function UnidadesView({ rol }: { rol: Rol }) {
         <div className="kpi"><small>En taller</small><b>{unidades.filter((u) => u.estatus === 'En taller').length}</b></div>
       </div>
 
-      {error && (
+      {(error || unidades.length === 0) && (
         <div className="demo-note" style={{ marginBottom: 12 }}>
-          No se pudieron cargar las unidades: {error}
+          Diagnóstico · usuario: {usuario?.email || 'sin sesión'} · id: {usuario?.id || '—'} · unidades cargadas: {unidades.length}
+          {error ? ` · error: ${error}` : ''}
         </div>
       )}
 
