@@ -1,4 +1,4 @@
--- >>> INICIO DEL ARCHIVO COMPLETO (v3) <<<
+-- >>> INICIO DEL ARCHIVO COMPLETO (v4) <<<
 -- SISTEMA DE SEGUIMIENTO · SEGURIDAD PATRIMONIAL
 -- Script único para pegar en Supabase SQL Editor.
 -- Solo datos de demostración (NO datos reales). Plan gratuito.
@@ -8,9 +8,17 @@
 
 -- ---------- 0. REINICIO SEGURO (permite volver a pegar el script) ----------
 -- Solo elimina objetos creados por este script. No toca auth.users ni otros esquemas.
+-- IF EXISTS solo cubre el trigger: la tabla debe existir. Por eso se comprueba to_regclass.
 drop trigger if exists on_auth_user_created on auth.users;
-drop trigger if exists trg_auditoria_incidencias on public.incidencias;
-drop trigger if exists trg_auditoria_seguimientos on public.seguimientos;
+do $$
+begin
+  if to_regclass('public.incidencias') is not null then
+    drop trigger if exists trg_auditoria_incidencias on public.incidencias;
+  end if;
+  if to_regclass('public.seguimientos') is not null then
+    drop trigger if exists trg_auditoria_seguimientos on public.seguimientos;
+  end if;
+end $$;
 
 drop view if exists public.v_calificacion_proveedor;
 drop view if exists public.v_scorecard_90;
@@ -670,5 +678,5 @@ on conflict (mes, region, parametro_codigo) do nothing;
 
 -- ============================================================================
 -- FIN DEL SCRIPT
--- <<< FIN DEL ARCHIVO COMPLETO (v3) >>>
+-- <<< FIN DEL ARCHIVO COMPLETO (v4) >>>
 -- ============================================================================
