@@ -1,5 +1,7 @@
--- PASO 20 (opcional) - Recalcular porcentaje guardado en camaras
--- Se puede repetir las veces que quieras. No borra filas.
+-- PASO 20 - Recalcular % de visibilidad guardado en camaras
+-- Formula: (destapadas - obstruidas) / (destapadas + obstruidas)
+-- Ignora Parcial, En Taller / Corralon, Necesita Revision, Sin dato y vacios.
+-- Permite resultados negativos (-100 a 100). Se puede repetir.
 reset role;
 
 with filas as (
@@ -12,13 +14,12 @@ with filas as (
 ), calculo as (
   select f.id,
     (select count(*) from unnest(f.semanas) x
-      where lower(x) in ('destapada','cubierta')) as pos,
-    (select count(*) from unnest(f.semanas) x where lower(x) = 'parcial') as par,
-    (select count(*) from unnest(f.semanas) x
-      where lower(x) in ('destapada','cubierta','parcial','obstruida')) as n
+      where lower(x) in ('destapada','cubierta')) as dest,
+    (select count(*) from unnest(f.semanas) x where lower(x) = 'obstruida') as obs
   from filas f
 )
 update public.camaras c
-set porcentaje = least(100, greatest(0, round(100::numeric * (cal.pos + cal.par * 0.5) / cal.n)))
+set porcentaje = least(100, greatest(-100,
+  round(100::numeric * (cal.dest - cal.obs) / (cal.dest + cal.obs))))
 from calculo cal
-where cal.id = c.id and cal.n > 0;
+where cal.id = c.id and (cal.dest + cal.obs) > 0;

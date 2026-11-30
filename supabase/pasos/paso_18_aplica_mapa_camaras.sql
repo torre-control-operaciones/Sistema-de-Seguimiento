@@ -1,4 +1,4 @@
--- PASO 18 de 22 - Mapa automatico imp_camaras -> camaras. Se puede repetir.
+-- PASO 18 - Mapa imp_camaras -> camaras (inserta y actualiza)
 reset role;
 
 create or replace function public.imp_valor(p jsonb, p_clave text) returns text
@@ -30,21 +30,29 @@ begin
   array_remove(array[f.s40,f.s41,f.s42,f.s43,f.s44,f.s45,f.s46,f.s47],'') semanas
  from filas f),
  numeros as (select c.*,
-  (select count(*) from unnest(c.semanas) x where lower(x) in ('destapada','cubierta','parcial','obstruida')) n,
-  (select count(*) from unnest(c.semanas) x where lower(x) in ('destapada','cubierta')) pos,
-  (select count(*) from unnest(c.semanas) x where lower(x)='parcial') par
+  (select count(*) from unnest(c.semanas) x where lower(x) in ('destapada','cubierta')) dest,
+  (select count(*) from unnest(c.semanas) x where lower(x)='obstruida') obs
  from calculo c)
  insert into public.camaras
   (id_eco,operador,visibilidad_s40,visibilidad_s41,visibilidad_s42,visibilidad_s43,
    visibilidad_s44,visibilidad_s45,visibilidad_s46,visibilidad_s47,porcentaje)
- select c.unidad,c.operador,nullif(c.s40,''),nullif(c.s41,''),nullif(c.s42,''),nullif(c.s43,''),
+ select distinct on (c.unidad)
+  c.unidad,c.operador,nullif(c.s40,''),nullif(c.s41,''),nullif(c.s42,''),nullif(c.s43,''),
   nullif(c.s44,''),nullif(c.s45,''),nullif(c.s46,''),nullif(c.s47,''),
-  case when c.n=0 then c.pct
-       else least(100,greatest(0,round(100::numeric*(c.pos+c.par*0.5)/c.n))) end
+  case when (c.dest+c.obs)=0 then c.pct
+       else least(100,greatest(-100,round(100::numeric*(c.dest-c.obs)/(c.dest+c.obs)))) end
  from numeros c join public.unidades u on u.id_eco=c.unidad
- where c.unidad<>'' on conflict (id_eco) do nothing;
+ where c.unidad<>''
+ order by c.unidad, (c.s40 <> '') desc
+ on conflict (id_eco) do update set
+  operador=excluded.operador,
+  visibilidad_s40=excluded.visibilidad_s40, visibilidad_s41=excluded.visibilidad_s41,
+  visibilidad_s42=excluded.visibilidad_s42, visibilidad_s43=excluded.visibilidad_s43,
+  visibilidad_s44=excluded.visibilidad_s44, visibilidad_s45=excluded.visibilidad_s45,
+  visibilidad_s46=excluded.visibilidad_s46, visibilidad_s47=excluded.visibilidad_s47,
+  porcentaje=excluded.porcentaje;
  get diagnostics total=row_count;
  return total;
 end $$;
 
-select public.aplicar_mapa_camaras() as filas_insertadas;
+select public.aplicar_mapa_camaras() as filas_guardadas;
