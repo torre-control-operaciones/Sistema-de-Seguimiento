@@ -1,17 +1,27 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Perfil, Rol } from './types';
 
-const URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+const ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
 
-export const supabaseConfigurado = Boolean(URL && ANON);
+function urlValida(valor?: string): boolean {
+  if (!valor) return false;
+  try {
+    const u = new URL(valor);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export const supabaseConfigurado = urlValida(SUPABASE_URL) && Boolean(ANON);
 
 let client: SupabaseClient | null = null;
 
 export function getSupabase(): SupabaseClient | null {
   if (!supabaseConfigurado) return null;
   if (!client) {
-    client = createClient(URL as string, ANON as string, {
+    client = createClient(SUPABASE_URL as string, ANON as string, {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false }
     });
   }
