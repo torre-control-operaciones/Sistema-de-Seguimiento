@@ -20,10 +20,10 @@ URL final: `https://torre-control-operaciones.github.io/Sistema-de-Seguimiento/`
 
 ## 2. Pegar el SQL
 
-El SQL está dividido en **22 archivos pequeños** (`supabase/pasos/paso_01.sql` … `paso_22_repara_imp_camaras.sql`) porque el editor de Supabase corta consultas pegadas de más de ~3 KB. Cada archivo pesa menos de 3,1 KB y cabe de sobra. Ninguno contiene `DROP`, así que no aparece la advertencia destructiva.
+El SQL está dividido en **25 archivos pequeños** (`supabase/pasos/paso_01.sql` … `paso_25_aplica_mapa_unidades.sql`) porque el editor de Supabase corta consultas pegadas de más de ~3 KB. Cada archivo pesa menos de 3,1 KB y cabe de sobra. Ninguno contiene `DROP`, así que no aparece la advertencia destructiva.
 
 1. En el proyecto, abrir **SQL Editor** → **New query**.
-2. Para cada paso de instalación, del 01 al 14: **Ctrl+A → Supr**, pegar el contenido completo de `supabase/pasos/paso_NN.sql` y hacer **Run**. El paso 15 es opcional: solo se ejecuta cuando vayas a reemplazar la demostración por tus datos reales (sección 10). El paso 16 agrega `visibilidad_s47`. Los pasos 17 y 18 crean el mapa automático de cámaras (sección 10). El paso 19 elimina `region` de `camaras`. El paso 20 es opcional y recalcula el `%` guardado en `camaras`. El paso 21 es opcional y crea las unidades que falten antes de aplicar el mapa (sección 10). El paso 22 es opcional y agrega encabezados faltantes a `imp_camaras` si el CSV dice que no están presentes (sección 10). Todos se ejecutan una sola vez.
+2. Para cada paso de instalación, del 01 al 14: **Ctrl+A → Supr**, pegar el contenido completo de `supabase/pasos/paso_NN.sql` y hacer **Run**. El paso 15 es opcional: solo se ejecuta cuando vayas a reemplazar la demostración por tus datos reales (sección 10). El paso 16 agrega `visibilidad_s47`. Los pasos 17 y 18 crean el mapa automático de cámaras (sección 10). El paso 19 elimina `region` de `camaras`. El paso 20 es opcional y recalcula el `%` guardado en `camaras`. El paso 21 es opcional y crea las unidades que falten antes de aplicar el mapa (sección 10). El paso 22 es opcional y agrega encabezados faltantes a `imp_camaras` si el CSV dice que no están presentes (sección 10). El paso 23 agrega los encabezados **exactos** del archivo `Camaras.csv`. Los pasos 24 y 25 crean la tabla temporal y el mapa para `Unidades.csv` (sección 10). Todos se ejecutan una sola vez.
 3. Cada archivo empieza con `reset role;`: aunque el editor tenga activo el rol `authenticated`, esa primera línea lo devuelve a `postgres` y evita el error `42501: permission denied for schema public`. No hace falta tocar el selector de rol.
 4. Espera a que diga `Success` antes de pasar al siguiente. Si un paso falla, repítelo; no borra nada.
 5. Al terminar, verifica con `select count(*) from public.incidencias;` → debe dar `150`.
@@ -186,18 +186,39 @@ En Supabase: **Table Editor** → elegir la tabla → **Import data from CSV**. 
 
 Orden recomendado por llaves foráneas:
 
-1. `operadores` (columna `id`, texto; Ej. `0412`) y `unidades` (`id_eco`; Ej. `T-1010`).
-2. `incidencias` (`id_operador` debe existir en `operadores`).
-3. `seguimientos` (`id_incidencia` debe ser el **UUID real** de `incidencias`, no el `ID_Externo`).
-4. `camaras` (`id_eco` debe existir en `unidades`) y `eventos_velocidad`.
+1. `operadores` (columna `id`, texto; Ej. `0412`).
+2. `unidades` (`id_eco`; Ej. `T-1010`). Carga primero `Unidades.csv` con los pasos 24 y 25: las cámaras tienen llave foránea a `unidades`.
+3. `incidencias` (`id_operador` debe existir en `operadores`).
+4. `seguimientos` (`id_incidencia` debe ser el **UUID real** de `incidencias`, no el `ID_Externo`).
+5. `camaras` (`id_eco` debe existir en `unidades`) y `eventos_velocidad`.
 
-#### Mapa automático para cámaras (sin renombrar tu CSV)
+#### Mapa automático para unidades (`Unidades.csv`)
 
-Ejecuta una vez `paso_16_camaras_s47.sql`, `paso_17_crea_imp_camaras.sql`, `paso_18_aplica_mapa_camaras.sql` y `paso_19_elimina_region_camaras.sql`. Si tu CSV trae unidades que aún no están en `public.unidades`, ejecuta también `paso_21_crea_unidades_faltantes.sql`. Si la tabla `imp_camaras` ya existía con otros encabezados, ejecuta primero `paso_22_repara_imp_camaras.sql`. Después:
+Ejecuta `paso_24_crea_imp_unidades.sql` y `paso_25_aplica_mapa_unidades.sql`. Después:
 
-1. **Table Editor → `public.imp_camaras` → Import data from CSV**. Sube tu archivo tal cual, con encabezados como `" Unidad"`, `"Conductor principal"`, `"Visibilidad S40 (27 sep – 3 oct)"` y `"% Visibilidad"`. No hace falta editarlos.
+1. **Table Editor → `public.imp_unidades` → Import data from CSV**. Sube `Unidades.csv` tal cual. Sus 11 encabezados exactos son:
 
-   > **Si aparece "encabezados incompatibles"**, es que la tabla se creó antes con otras columnas: `create table if not exists` no agrega columnas nuevas. Ejecuta `paso_22_repara_imp_camaras.sql` y vuelve a intentar la importación. Ese paso agrega, sin borrar nada, las variantes `" Unidad"` / `"Unidad"`, cada semana con y sin espacio al inicio, con guion corto (`-`) y con guion medio (`–`), y las formas genéricas `visibilidad_s40` … `visibilidad_s47`. Cubre encabezados como `" Visibilidad S44 (25 oct – 31 oct)"`.
+   ```text
+   ID ECO,PROVEEDOR,MARCA,MODELO,N° DE SERIE,N° MOTOR,PLACAS,POLIZA,VIGENCIA A.E,SERVIDOR DE GPS,ESTATUS
+   ```
+
+   El `°` de `N°` es el carácter UTF-8 U+00B0; no lo cambies por `º` ni por `No.`.
+
+2. En SQL Editor ejecuta:
+
+   ```sql
+   select public.aplicar_mapa_unidades() as filas_aplicadas;
+   ```
+
+3. El mapa convierte `ID ECO` → `id_eco`, `N° DE SERIE` → `n_serie`, `VIGENCIA A.E` → `ae`, etc. `ACTIVO` y las filas sin estatus quedan como `Activa`; `INACTIVO` queda como `Inactiva`. Es repetible: actualiza las filas existentes sin duplicarlas.
+
+#### Mapa automático para cámaras (`Camaras.csv`, sin renombrar tu CSV)
+
+Ejecuta una vez `paso_16_camaras_s47.sql`, `paso_17_crea_imp_camaras.sql`, `paso_18_aplica_mapa_camaras.sql`, `paso_19_elimina_region_camaras.sql` y **`paso_23_camaras_csv_real.sql`**. Si tu CSV trae unidades que aún no están en `public.unidades`, ejecuta también `paso_21_crea_unidades_faltantes.sql`. Después:
+
+1. **Table Editor → `public.imp_camaras` → Import data from CSV**. Sube `Camaras.csv` tal cual. No hace falta editarlo.
+
+   > **Ojo con los espacios:** en tu archivo real, S44 y S45 llevan **dos espacios** antes del paréntesis: `Visibilidad S44  (25 oct – 31 oct)` y `Visibilidad S45  (1 nov – 7 nov)`. El paso 23 crea exactamente esas columnas. Si aparece "encabezados incompatibles", ejecuta el paso 23 y vuelve a importar. El paso 22 es un reparador general para otras variantes.
 
 2. En SQL Editor ejecuta:
 
