@@ -253,13 +253,12 @@ select id_eco, estatus from public.unidades where id_eco = 'T-1001';
 
 - **No es obligatorio traer la columna `%`**. La app calcula el porcentaje sobre las semanas que sí cuentan:
   - `Destapada` (o `Cubierta`) suma como positivo.
-  - `Obstruida` descuenta: cada una resta `100 / N`, donde `N` es el número de semanas contadas.
-  - `Parcial` vale la mitad de una semana positiva.
-  - `Necesita Revisión` y `En Taller / Corralón` **no se consideran** porque no dependen del operador.
-  - Fórmula: `porcentaje = redondear(100 × (positivas + parciales × 0.5) / N)`, limitado entre 0 y 100.
-  - El `%` del CSV se guarda solo como respaldo cuando no hay semanas válidas.
-  - Si ya tenías filas cargadas con el cálculo anterior, ejecuta `paso_20_recalcula_porcentaje_camaras.sql` para actualizar el valor guardado en Supabase. La app siempre recalcula al mostrar, pero este paso deja la base consistente.
-- Para usar `Visibilidad S47`, su encabezado puede ser `"Visibilidad S47 (15 nov – 21 nov)"` o simplemente `visibilidad_s47`; la función acepta ambos.
+  - `Obstruida` resta como negativo.
+  - `Parcial`, `Necesita Revisión`, `En Taller / Corralón`, `Sin dato` y vacíos **se ignoran**.
+  - Fórmula: `porcentaje = redondear(100 × (destapadas − obstruidas) / (destapadas + obstruidas))`, entre `-100` y `100`. El resultado **puede ser negativo**; por ejemplo, `T-547 = -60%`.
+  - El `%` del CSV se guarda solo como respaldo cuando no hay semanas evaluables.
+  - El dashboard muestra únicamente las 7 semanas reales (`S40` a `S46`). `S47` no se muestra mientras no exista en el CSV.
+  - Orden recomendado: ejecutar `paso_18` actualizado (inserta y actualiza), después `paso_21` (crea `T-1013` y `T-1014` y vuelve a aplicar el mapa) y al final `paso_20` (recalcula el `%` guardado). La app siempre recalcula al mostrar, pero estos pasos dejan la base consistente.
 - `camaras` **ya no tiene columna `region`** (paso 19) y el dashboard de cámaras ya no muestra el filtro de región. Las demás tablas conservan su `region`.
 
 Si tu CSV de seguimientos trae el identificador externo de la incidencia en vez del UUID, crea una tabla temporal en SQL Editor:
