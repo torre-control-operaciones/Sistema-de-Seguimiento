@@ -197,7 +197,7 @@ Ejecuta una vez `paso_16_camaras_s47.sql`, `paso_17_crea_imp_camaras.sql`, `paso
 
 1. **Table Editor → `public.imp_camaras` → Import data from CSV**. Sube tu archivo tal cual, con encabezados como `" Unidad"`, `"Conductor principal"`, `"Visibilidad S40 (27 sep – 3 oct)"` y `"% Visibilidad"`. No hace falta editarlos.
 
-   > **Si aparece "encabezados incompatibles"**, es que la tabla se creó antes con otras columnas: `create table if not exists` no agrega columnas nuevas. Ejecuta `paso_22_repara_imp_camaras.sql` y vuelve a intentar la importación. Ese paso agrega, sin borrar nada, las variantes `" Unidad"` / `"Unidad"`, las semanas con guion corto (`-`) y con guion medio (`–`), y las formas genéricas `visibilidad_s40` … `visibilidad_s47`.
+   > **Si aparece "encabezados incompatibles"**, es que la tabla se creó antes con otras columnas: `create table if not exists` no agrega columnas nuevas. Ejecuta `paso_22_repara_imp_camaras.sql` y vuelve a intentar la importación. Ese paso agrega, sin borrar nada, las variantes `" Unidad"` / `"Unidad"`, cada semana con y sin espacio al inicio, con guion corto (`-`) y con guion medio (`–`), y las formas genéricas `visibilidad_s40` … `visibilidad_s47`. Cubre encabezados como `" Visibilidad S44 (25 oct – 31 oct)"`.
 
 2. En SQL Editor ejecuta:
 
