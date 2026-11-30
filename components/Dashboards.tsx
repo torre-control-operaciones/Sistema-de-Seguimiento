@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import DashboardFilters, { type FiltrosDash } from './DashboardFilters';
 import { BarList, GeoBubbles, MonthlyCompare, PieChart, WeekHourHeat } from './charts';
+import { coordDeUbicacion } from '@/lib/geo';
 import { dataService, ESTADOS_CAMARA, SEMANAS_CAMARA } from '@/lib/dataService';
 import type { Camara, EventoVelocidad, Incidencia, ParametroProveedor } from '@/lib/types';
 
@@ -108,15 +109,31 @@ export function DashboardIncidencias() {
     });
   }, [base]);
 
-  const puntosGeo = rows
-    .filter((i) => {
+  // Puntos del mapa: primero lat/lng reales; si faltan, se usa UBICACION
+  // con el catálogo aproximado de lib/geo.ts.
+  const puntosGeo = useMemo(() => {
+    const puntos: { lat: number; lng: number; label: string; valor: number; aprox?: boolean }[] = [];
+    rows.forEach((i) => {
       const lat = Number(i.lat);
       const lng = Number(i.lng);
-      // Solo coordenadas reales dentro de Mexico (descarta IDs y textos sueltos).
-      return Number.isFinite(lat) && Number.isFinite(lng)
-        && lat >= 14 && lat <= 33 && lng >= -118 && lng <= -86;
-    })
-    .map((i) => ({ lat: Number(i.lat), lng: Number(i.lng), label: `${i.tipo} · ${i.operador}` }));
+      if (Number.isFinite(lat) && Number.isFinite(lng)
+        && lat >= 14 && lat <= 33 && lng >= -118 && lng <= -86) {
+        puntos.push({
+          lat, lng, valor: 1,
+          label: `${i.tipo} · ${i.ubicacion || i.operador || 'Sin ubicación'}`
+        });
+        return;
+      }
+      const c = coordDeUbicacion(i.ubicacion || '');
+      if (c) {
+        puntos.push({
+          lat: c[0], lng: c[1], valor: 1, aprox: true,
+          label: `${i.tipo} · ${i.ubicacion}`
+        });
+      }
+    });
+    return puntos;
+  }, [rows]);
 
   return (
     <>
@@ -139,15 +156,16 @@ export function DashboardIncidencias() {
         </div>
       </div>
 
-      <div className="card" style={{ marginTop: 12 }}>
-        <h3>Mapa de calor geográfico</h3>
-        <GeoBubbles puntos={puntosGeo} />
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(340px,1fr))', gap: 12, marginTop: 12, alignItems: 'start' }}>
+        <div className="card"><h3>Mapa de calor geográfico</h3>
+          <GeoBubbles puntos={puntosGeo} /></div>
+        <div className="card"><h3>Incidencias críticas por corredor</h3>
+          <BarList items={corredores} tono="red" /></div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 12, marginTop: 12 }}>
-        <div className="card"><h3>Incidencias críticas por corredor</h3><BarList items={corredores} tono="red" /></div>
-        <div className="card"><h3>Día de la semana por bloque horario</h3>
-          <WeekHourHeat fechas={rows.map((i) => i.fecha)} /></div>
+      <div className="card" style={{ marginTop: 12 }}>
+        <h3>Día de la semana por bloque horario</h3>
+        <WeekHourHeat datos={rows.map((i) => ({ fecha: i.fecha, hora: i.hora }))} />
       </div>
 
       <div className="card" style={{ marginTop: 12 }}>
@@ -265,7 +283,7 @@ export function DashboardVelocidad() {
         <div className="card"><h3>Total de veces por tipo de velocidad</h3><BarList items={tipos} /></div>
         <div className="card"><h3>Mapa de calor geográfico</h3>
           <GeoBubbles puntos={rows.map((v) => ({ lat: v.lat, lng: v.lng, label: v.tipo + ' · ' + v.operador, valor: v.velocidad_max }))} /></div>
-        <div className="card"><h3>Día por bloque horario</h3><WeekHourHeat fechas={rows.map((v) => v.fecha)} /></div>
+        <div className="card"><h3>Día por bloque horario</h3><WeekHourHeat datos={rows.map((v) => ({ fecha: v.fecha }))} /></div>
       </div>
     </>
   );

@@ -1,6 +1,8 @@
 'use client';
 
-import type { CSSProperties } from 'react';
+import { GEO_VIEW, MEXICO_PATH, geoXY, type GeoPoint } from '@/lib/geo';
+
+export type { GeoPoint } from '@/lib/geo';
 
 export type BarItem = { label: string; value: number };
 
@@ -94,39 +96,81 @@ export function MonthlyCompare({ data }: { data: { mes: string; a: number; b: nu
   );
 }
 
-export type GeoPoint = { lat: number; lng: number; label: string; valor?: number };
+function mezclaColor(a: number[], b: number[], t: number) {
+  const k = Math.min(1, Math.max(0, t));
+  const c = a.map((v, i) => Math.round(v + (b[i] - v) * k));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
 
+/** Azul claro -> medio -> fuerte, siempre opaco. */
+function colorBurbuja(t: number) {
+  if (t <= 0.5) return mezclaColor([169, 196, 244], [63, 115, 214], t / 0.5);
+  return mezclaColor([63, 115, 214], [30, 63, 143], (t - 0.5) / 0.5);
+}
+
+/**
+ * Mapa de México con burbujas de calor.
+ * Las coordenadas reales se dibujan con borde sólido; las que se deducen de
+ * UBICACION llevan borde punteado. Los puntos del mismo lugar se agrupan.
+ */
 export function GeoBubbles({ puntos }: { puntos: GeoPoint[] }) {
-  const max = Math.max(1, ...puntos.map((p) => p.valor || 1));
-  const fondo: CSSProperties = {
-    position: 'relative',
-    height: 220,
-    borderRadius: 'var(--r-lg)',
-    border: '1px solid var(--line)',
-    background:
-      'repeating-linear-gradient(0deg, transparent 0 43px, var(--line) 43px 44px),' +
-      'repeating-linear-gradient(90deg, transparent 0 63px, var(--line) 63px 64px), var(--soft)',
-    overflow: 'hidden'
-  };
+  const grupos = new Map<string, { x: number; y: number; label: string; valor: number; aprox: boolean }>();
+  puntos.forEach((p) => {
+    if (!Number.isFinite(p.lat) || !Number.isFinite(p.lng)) return;
+    const valor = p.valor && p.valor > 0 ? p.valor : 1;
+    const clave = p.lat.toFixed(2) + ',' + p.lng.toFixed(2);
+    const actual = grupos.get(clave);
+    if (actual) {
+      actual.valor += valor;
+      if (!p.aprox) actual.aprox = false;
+    } else {
+      const { x, y } = geoXY(p.lat, p.lng);
+      grupos.set(clave, { x, y, label: p.label, valor, aprox: !!p.aprox });
+    }
+  });
+  const lista = Array.from(grupos.values()).sort((a, b) => a.valor - b.valor);
+  const max = Math.max(1, ...lista.map((g) => g.valor));
+  const aproximadas = lista.filter((g) => g.aprox).length;
+
   return (
-    <div style={fondo}>
-      {puntos.slice(0, 120).map((p, i) => {
-        const left = Math.min(96, Math.max(2, ((p.lng + 100.3) / 1.4) * 100));
-        const top = Math.min(96, Math.max(2, ((20.2 - p.lat) / 1.2) * 100));
-        const size = 8 + ((p.valor || 1) / max) * 16;
-        return (
-          <span key={i} title={p.label}
-            style={{
-              position: 'absolute', left: left + '%', top: top + '%',
-              width: size, height: size, borderRadius: '50%',
-              background: 'var(--accent)', opacity: 0.25 + ((p.valor || 1) / max) * 0.5,
-              transform: 'translate(-50%,-50%)', border: '1px solid var(--panel)'
-            }} />
-        );
-      })}
-      {puntos.length === 0 && <div className="empty" style={{ border: 'none' }}>Sin ubicaciones en el periodo.</div>}
-      <small style={{ position: 'absolute', left: 10, bottom: 8, fontSize: 10, color: 'var(--muted)' }}>
-        Mapa esquemático · burbujas por lat/lng
+    <div style={{
+      position: 'relative',
+      borderRadius: 'var(--r-lg)',
+      border: '1px solid var(--line)',
+      background: 'linear-gradient(180deg,#F4F8FE,#E8F0FB)',
+      overflow: 'hidden'
+    }}>
+      <svg viewBox={`0 0 ${GEO_VIEW.w} ${GEO_VIEW.h}`}
+        style={{ display: 'block', width: '100%', height: 'auto' }}
+        role="img" aria-label="Mapa de calor geográfico de incidencias">
+        <path d={MEXICO_PATH} fill="#DFE8F7" stroke="#A9B8D6" strokeWidth={1}
+          strokeLinejoin="round" />
+        {lista.map((g, i) => {
+          const t = Math.sqrt(g.valor / max);
+          return (
+            <circle key={i} cx={g.x} cy={g.y} r={2.6 + t * 9.4}
+              fill={colorBurbuja(t)} fillOpacity={0.85}
+              stroke={g.aprox ? '#FFFFFF' : '#16204A'}
+              strokeWidth={g.aprox ? 1.2 : 0.8}
+              strokeDasharray={g.aprox ? '2 1.5' : undefined}>
+              <title>{`${g.label} · ${g.valor} incidencia(s)${g.aprox ? ' · ubicación aproximada' : ''}`}</title>
+            </circle>
+          );
+        })}
+      </svg>
+      {lista.length === 0 && (
+        <div className="empty" style={{
+          position: 'absolute', inset: 0, display: 'grid', placeItems: 'center',
+          border: 'none', background: 'rgba(244,248,254,.82)'
+        }}>Sin coordenadas ni ubicaciones reconocidas en el periodo.</div>
+      )}
+      <small style={{
+        position: 'absolute', left: 10, bottom: 8, right: 10, fontSize: 10,
+        color: 'var(--muted)', display: 'flex', flexWrap: 'wrap', gap: 10
+      }}>
+        <span>Burbuja = incidencias</span>
+        <span>● coordenada real</span>
+        <span>○ ubicación aproximada{aproximadas ? ` (${aproximadas})` : ''}</span>
       </small>
     </div>
   );
@@ -135,15 +179,57 @@ export function GeoBubbles({ puntos }: { puntos: GeoPoint[] }) {
 const DIAS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 const BLOQUES = ['0-3', '3-6', '6-9', '9-12', '12-15', '15-18', '18-21', '21-24'];
 
-export function WeekHourHeat({ fechas }: { fechas: string[] }) {
+/** Minutos desde las 00:00 según HORA (fracción de Excel, HHMM o HH:MM). */
+function minutosDeHora(hora?: string | null): number | null {
+  const s = (hora ?? '').trim().replace(',', '.');
+  if (!s) return null;
+  if (/^\d+(\.\d+)?$/.test(s)) {
+    const n = Number(s);
+    if (n > 0 && n < 1) return Math.round(n * 1440) % 1440;
+    if (n >= 1 && n < 2400 && Math.floor(n / 100) < 24 && n % 100 < 60) {
+      return Math.floor(n / 100) * 60 + Math.round(n % 100);
+    }
+    return null;
+  }
+  const m = s.match(/^(\d{1,2}):(\d{2})/);
+  if (m && Number(m[1]) < 24 && Number(m[2]) < 60) return Number(m[1]) * 60 + Number(m[2]);
+  return null;
+}
+
+function colorCalor(t: number) {
+  if (t <= 0.5) return mezclaColor([214, 226, 247], [122, 158, 226], t / 0.5);
+  return mezclaColor([122, 158, 226], [30, 63, 143], (t - 0.5) / 0.5);
+}
+
+/**
+ * Día de la semana por bloque horario.
+ * - Sin HORA (o con HORA inválida) la incidencia no se pinta.
+ * - Las celdas vacías quedan totalmente transparentes, sin recuadro.
+ * - Escala opaca: fuerte, medio y claro; el número siempre es legible.
+ */
+export function WeekHourHeat({ datos }: { datos: { fecha: string; hora?: string | null }[] }) {
   const m = Array.from({ length: DIAS.length }, () => Array(BLOQUES.length).fill(0));
-  fechas.forEach((f) => {
-    const d = new Date(f);
+  datos.forEach(({ fecha, hora }) => {
+    const d = new Date(fecha);
+    if (Number.isNaN(d.getTime())) return;
+    const minutosFecha = d.getUTCHours() * 60 + d.getUTCMinutes();
+    let minutos: number | null;
+    if (hora === undefined) {
+      // Sin campo HORA (velocidad): se usa la hora completa de fecha.
+      minutos = minutosFecha;
+    } else {
+      // Incidencias: manda HORA; si falta o es inválida y la fecha no trae
+      // hora real, la fila no se pinta.
+      minutos = minutosDeHora(hora) ?? (minutosFecha > 0 ? minutosFecha : null);
+    }
+    if (minutos === null) return;
+    const bloque = Math.min(7, Math.floor(minutos / 180));
     const dia = (d.getUTCDay() + 6) % 7;
-    const bloque = Math.min(7, Math.floor(d.getUTCHours() / 3));
     m[dia][bloque] += 1;
   });
   const max = Math.max(1, ...m.flat());
+  const conDatos = m.flat().filter((v) => v > 0).length;
+
   return (
     <div style={{ overflowX: 'auto' }}>
       <div style={{ display: 'grid', gridTemplateColumns: '42px repeat(8, minmax(44px,1fr))', gap: 3, minWidth: 430 }}>
@@ -152,21 +238,28 @@ export function WeekHourHeat({ fechas }: { fechas: string[] }) {
         {DIAS.map((dia, r) => (
           <div key={dia} style={{ display: 'contents' }}>
             <small style={{ fontSize: 11, color: 'var(--muted)', alignSelf: 'center' }}>{dia}</small>
-            {m[r].map((v, c) => (
-              <span key={c} title={`${dia} ${BLOQUES[c]}: ${v}`}
-                style={{
-                  height: 26, borderRadius: 'var(--r-sm)', background: 'var(--accent)',
-                  opacity: v === 0 ? 0.06 : 0.15 + (v / max) * 0.8,
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 10, color: 'var(--navy)'
-                }}>
-                {v || ''}
-              </span>
-            ))}
+            {m[r].map((v, c) => {
+              if (v === 0) return <span key={c} style={{ height: 26 }} aria-hidden="true" />;
+              const s = 0.18 + 0.82 * Math.sqrt(v / max);
+              return (
+                <span key={c} title={`${dia} ${BLOQUES[c]}: ${v}`}
+                  style={{
+                    height: 26, borderRadius: 'var(--r-sm)', background: colorCalor(s),
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    fontSize: 11, fontWeight: 600,
+                    color: s > 0.55 ? '#FFFFFF' : 'var(--navy)'
+                  }}>
+                  {v}
+                </span>
+              );
+            })}
           </div>
         ))}
       </div>
-      <small style={{ fontSize: 10, color: 'var(--muted)' }}>Más oscuro = más incidencias</small>
+      <small style={{ fontSize: 10, color: 'var(--muted)' }}>
+        Más fuerte = más incidencias · las celdas sin horario no se muestran
+        {conDatos === 0 ? ' · sin datos con hora en el periodo' : ''}
+      </small>
     </div>
   );
 }
