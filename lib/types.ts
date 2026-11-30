@@ -58,6 +58,20 @@ export interface Incidencia {
   causa_raiz: string;
   accion_correctiva: string;
   validacion_supervisor: string;
+  no_empleado?: string;
+  hora?: string;
+  remolque_1?: string;
+  remolque_2?: string;
+  ubicacion?: string;
+  coordenadas?: string;
+  tipo_contacto?: string;
+  contesto?: string;
+  quien_detecta?: string;
+  comentarios?: string;
+  no_siniestro?: string;
+  ajustador?: string;
+  responsabilidad?: string;
+  genera_costo?: string;
 }
 
 export interface Seguimiento {

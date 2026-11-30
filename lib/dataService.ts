@@ -171,20 +171,86 @@ function numeroValido(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** Toma el primer encabezado con valor. Acepta claves ya normalizadas por parsearCSV. */
+function tomar(f: Fila, ...claves: string[]): string {
+  for (const k of claves) {
+    const v = f[k];
+    if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+  }
+  return '';
+}
+
+function firma(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i += 1) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return Math.abs(h).toString(36);
+}
+
+/** FECHA puede venir como serial de Excel, dd/mm/aaaa o ISO; HORA como fraccion o HH:MM. */
+function fechaIncidencia(fecha: unknown, hora: unknown): string {
+  const s = String(fecha ?? '').trim();
+  const h = String(hora ?? '').trim();
+  let d: Date | null = null;
+  if (/^\d{5}(\.\d+)?$/.test(s)) {
+    d = new Date(Date.UTC(1899, 11, 30) + Math.floor(Number(s)) * 86400000);
+  } else if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(s)) {
+    const [dd, mm, yy] = s.split('/').map(Number);
+    d = new Date(Date.UTC(yy, mm - 1, dd));
+  } else {
+    const t = new Date(s);
+    if (!Number.isNaN(t.getTime())) d = t;
+  }
+  if (!d) d = new Date();
+  if (/^\d+(\.\d+)?$/.test(h)) {
+    const n = Number(h);
+    if (n > 0 && n < 1) d = new Date(d.getTime() + n * 86400000);
+    else if (n >= 1) d = new Date(d.getTime() + n * 3600000);
+  } else if (/^\d{1,2}:\d{2}/.test(h)) {
+    const [hh, mm, ss] = h.split(':').map(Number);
+    d = new Date(d.getTime() + (hh || 0) * 3600000 + (mm || 0) * 60000 + (ss || 0) * 1000);
+  }
+  return d.toISOString();
+}
+
 function prepararFila(tabla: TablaImportable, f: Fila): Fila {
   const idExterno = String(f.id_externo || '').trim();
   if (tabla === 'incidencias') {
+    const operador = tomar(f, 'operador');
+    const noEmpleado = tomar(f, 'no._empleado', 'no_empleado');
+    const fechaTxt = tomar(f, 'fecha');
+    const hora = tomar(f, 'hora');
+    const tipo = tomar(f, 'tipo', 'incidencia') || 'No especificado';
+    const unidad = tomar(f, 'unidad');
+    const noSiniestro = tomar(f, 'no._de_siniestro', 'no_de_siniestro', 'no_siniestro');
+    const comentarios = tomar(f, 'comentarios');
+    const coordenadas = tomar(f, 'coordenadas');
+    const partes = coordenadas.match(/-?\d+(?:\.\d+)?/g) || [];
+    const ext = idExterno || 'INC-' + firma([operador, fechaTxt, hora, tipo, unidad, noSiniestro].join('|'));
     return {
-      id_externo: idExterno,
-      id_operador: String(f.id_operador || '').trim() || null,
-      operador: String(f.operador || '').trim(),
-      unidad: String(f.unidad || '').trim(),
-      fecha: fechaValida(f.fecha) || new Date().toISOString(),
-      tipo: String(f.tipo || 'No especificado').trim(),
-      corredor: String(f.corredor || '').trim(),
-      region: String(f.region || 'Todas').trim(),
-      lat: numeroValido(f.lat),
-      lng: numeroValido(f.lng),
+      id_externo: ext,
+      id_operador: tomar(f, 'id_operador') || null,
+      operador,
+      no_empleado: noEmpleado,
+      unidad,
+      fecha: fechaIncidencia(fechaTxt, hora),
+      hora,
+      tipo,
+      remolque_1: tomar(f, 'remolque_1'),
+      remolque_2: tomar(f, 'remolque_2'),
+      ubicacion: tomar(f, 'ubicacion'),
+      coordenadas,
+      lat: numeroValido(partes[0]),
+      lng: numeroValido(partes[1]),
+      tipo_contacto: tomar(f, 'tipo_de_contacto'),
+      contesto: tomar(f, '¿contesto?', 'contesto'),
+      quien_detecta: tomar(f, 'quien_detecta'),
+      comentarios,
+      no_siniestro: noSiniestro,
+      ajustador: tomar(f, 'ajustador'),
+      responsabilidad: tomar(f, 'responsabilidad'),
+      genera_costo: tomar(f, 'genera_costo', 'cargo_a_cuenta_de'),
+      corredor: tomar(f, 'corredor'),
+      region: tomar(f, 'region') || 'Todas',
       estatus: 'abierta',
       causa_raiz: '',
       accion_correctiva: '',
@@ -354,7 +420,21 @@ class DemoDataService implements DataService {
         estatus: 'abierta',
         causa_raiz: '',
         accion_correctiva: '',
-        validacion_supervisor: ''
+        validacion_supervisor: '',
+        no_empleado: String(f.no_empleado || ''),
+        hora: String(f.hora || ''),
+        remolque_1: String(f.remolque_1 || ''),
+        remolque_2: String(f.remolque_2 || ''),
+        ubicacion: String(f.ubicacion || ''),
+        coordenadas: String(f.coordenadas || ''),
+        tipo_contacto: String(f.tipo_contacto || ''),
+        contesto: String(f.contesto || ''),
+        quien_detecta: String(f.quien_detecta || ''),
+        comentarios: String(f.comentarios || ''),
+        no_siniestro: String(f.no_siniestro || ''),
+        ajustador: String(f.ajustador || ''),
+        responsabilidad: String(f.responsabilidad || ''),
+        genera_costo: String(f.genera_costo || '')
       }));
     } else if (tabla === 'eventos_velocidad') {
       validas.forEach((f) => demoVelocidades.push({
