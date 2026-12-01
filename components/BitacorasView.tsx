@@ -100,7 +100,20 @@ function coordenadasDe(coordenadas: string, ubicacion: string): [number, number]
 }
 
 function mensajeError(e: unknown) {
-  return e instanceof Error ? e.message : 'No se pudo guardar la información.';
+  if (e instanceof Error) return e.message;
+  if (e && typeof e === 'object') {
+    const obj = e as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown };
+    const code = typeof obj.code === 'string' ? obj.code : '';
+    if (code === '23505') return 'Ese numero de empleado ya está registrado.';
+    if (code === '42501') {
+      return 'Supabase rechazó el guardado por permisos. Ejecuta el paso 37 en Supabase y vuelve a intentar.';
+    }
+    const texto = [obj.message, obj.details, obj.hint]
+      .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+      .join(' · ');
+    if (texto) return code ? `${texto} (${code})` : texto;
+  }
+  return 'No se pudo guardar la información.';
 }
 
 export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirForm?: boolean) => void }) {
