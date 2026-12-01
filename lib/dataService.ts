@@ -18,6 +18,31 @@ export type TablaImportable = 'incidencias' | 'eventos_velocidad' | 'alertas_pro
 export interface TablaCSV { nombre: string; filas: Fila[] }
 export interface ResultadoImportacion { insertados: number; ignorados: number }
 
+/** Datos que se capturan desde el modal de incidencias de Bitácoras. */
+export interface DatosNuevaIncidencia {
+  id_operador: string;
+  operador: string;
+  no_empleado?: string;
+  unidad: string;
+  remolque_1?: string;
+  remolque_2?: string;
+  fecha: string;
+  hora?: string;
+  tipo: string;
+  ubicacion?: string;
+  coordenadas?: string;
+  lat: number;
+  lng: number;
+  tipo_contacto?: string;
+  contesto?: string;
+  quien_detecta?: string;
+  comentarios?: string;
+  no_siniestro?: string;
+  ajustador?: string;
+  corredor?: string;
+  region?: string;
+}
+
 export interface DataService {
   getOperadores(): Promise<Operador[]>;
   getUnidades(): Promise<Unidad[]>;
@@ -26,10 +51,8 @@ export interface DataService {
   getCamaras(): Promise<Camara[]>;
   getVelocidades(desde?: string, hasta?: string): Promise<EventoVelocidad[]>;
   getParametrosProveedor(mes?: string, region?: string, conAnterior?: boolean): Promise<ParametroProveedor[]>;
-  crearIncidencia(datos: {
-    id_operador: string; operador: string; unidad: string; fecha: string;
-    tipo: string; corredor: string; region: string; lat: number; lng: number;
-  }): Promise<Incidencia>;
+  crearOperador(datos: { id: string; nombre: string }): Promise<Operador>;
+  crearIncidencia(datos: DatosNuevaIncidencia): Promise<Incidencia>;
   guardarSeguimiento(s: NuevoSeguimiento): Promise<Seguimiento>;
   cerrarIncidencia(id: string, causa: string, accion: string, validacion: string): Promise<void>;
   guardarFotoUnidad(id: string, dataUrl: string): Promise<void>;
@@ -106,6 +129,21 @@ function escribirRespaldo(): string {
   const iso = new Date().toISOString();
   if (typeof window !== 'undefined') window.localStorage.setItem(RESPALDO_KEY, iso);
   return iso;
+}
+
+/** Evento que avisa a los dashboards cuando una captura cambió los datos. */
+export const DATOS_CAMBIADOS = 'sp-datos-cambiados';
+
+function notificarDatos(tabla: string) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(DATOS_CAMBIADOS, { detail: { tabla } }));
+  }
+}
+
+async function mutar<T>(accion: string, tabla: string, fn: () => Promise<T>): Promise<T> {
+  const resultado = await medir(accion, fn);
+  notificarDatos(tabla);
+  return resultado;
 }
 
 /** Parser CSV propio: respeta comillas, comas internas y saltos de línea. */
@@ -335,14 +373,33 @@ class DemoDataService implements DataService {
   async getParametrosProveedor(mes?: string, region = 'Todas', conAnterior = false) {
     return parametrosDemo(mes || new Date().toISOString().slice(0, 7) + '-01', region, conAnterior);
   }
-  async crearIncidencia(datos: {
-    id_operador: string; operador: string; unidad: string; fecha: string;
-    tipo: string; corredor: string; region: string; lat: number; lng: number;
-  }) {
+  async crearOperador(datos: { id: string; nombre: string }) {
+    const op: Operador = {
+      id: datos.id,
+      nombre: datos.nombre,
+      unidad: '',
+      semaforo: 'verde',
+      puntaje: 100,
+      incidenciasMes: 0,
+      ultimaIncidencia: '',
+      abiertas: 0,
+      material: 'Al corriente',
+      telefono: '',
+      contacto: '',
+      parentesco: '',
+      base: ''
+    };
+    demoOperadores.unshift(op);
+    return op;
+  }
+
+  async crearIncidencia(datos: DatosNuevaIncidencia) {
     const n = demoIncidencias.length + 1;
     const inc: Incidencia = {
       id: 'INC-LOCAL-' + n,
       id_externo: 'LOCAL-' + n,
+      corredor: '',
+      region: 'Todas',
       ...datos,
       estatus: 'abierta',
       causa_raiz: '',
@@ -545,14 +602,37 @@ class SupabaseDataService implements DataService {
       resultado_anterior: conAnterior ? (mapaAnt.get(p.codigo) || 0) : undefined
     }));
   }
-  async crearIncidencia(datos: {
-    id_operador: string; operador: string; unidad: string; fecha: string;
-    tipo: string; corredor: string; region: string; lat: number; lng: number;
-  }) {
+  async crearOperador(datos: { id: string; nombre: string }) {
+    const { data, error } = await this.sb()
+      .from('operadores')
+      .insert({
+        id: datos.id,
+        nombre: datos.nombre,
+        unidad: '',
+        semaforo: 'verde',
+        puntaje: 100,
+        incidencias_mes: 0,
+        abiertas: 0,
+        material: 'Al corriente'
+      } as never)
+      .select()
+      .single();
+    if (error) throw error;
+    return data as unknown as Operador;
+  }
+
+  async crearIncidencia(datos: DatosNuevaIncidencia) {
+    const idExterno = 'INC-' + firma([
+      datos.id_operador, datos.fecha, datos.hora || '', datos.tipo,
+      datos.unidad, datos.no_siniestro || '', Date.now()
+    ].join('|'));
     const { data, error } = await this.sb()
       .from('incidencias')
       .insert({
         ...datos,
+        id_externo: idExterno,
+        corredor: datos.corredor || '',
+        region: datos.region || 'Todas',
         estatus: 'abierta',
         causa_raiz: '',
         accion_correctiva: '',
@@ -647,7 +727,8 @@ export const dataService: DataService = {
   getCamaras: (...a) => medir('Cámaras', () => impl.getCamaras(...a)),
   getVelocidades: (desde, hasta) => medir('Velocidades', () => impl.getVelocidades(desde, hasta)),
   getParametrosProveedor: (mes, region, conAnterior) => medir('Proveedor', () => impl.getParametrosProveedor(mes, region, conAnterior)),
-  crearIncidencia: (datos) => medir('Nueva incidencia', () => impl.crearIncidencia(datos)),
+  crearOperador: (datos) => mutar('Nuevo operador', 'operadores', () => impl.crearOperador(datos)),
+  crearIncidencia: (datos) => mutar('Nueva incidencia', 'incidencias', () => impl.crearIncidencia(datos)),
   guardarSeguimiento: (s) => medir('Guardar seguimiento', () => impl.guardarSeguimiento(s)),
   cerrarIncidencia: (id, causa, accion, validacion) => medir('Cerrar incidencia', () => impl.cerrarIncidencia(id, causa, accion, validacion)),
   guardarFotoUnidad: (id, dataUrl) => medir('Guardar foto', () => impl.guardarFotoUnidad(id, dataUrl)),
