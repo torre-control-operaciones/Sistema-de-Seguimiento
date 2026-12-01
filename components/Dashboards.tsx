@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import DashboardFilters, { type FiltrosDash } from './DashboardFilters';
+import FiltrosIncidenciasUI, { type FiltrosIncidencias } from './FiltrosIncidencias';
 import { BarList, GeoBubbles, MonthlyCompare, PieChart, WeekHourHeat } from './charts';
 import MapaCalor, { type PuntoMapa } from './MapaCalor';
 import { coordDeUbicacion } from '@/lib/geo';
@@ -66,9 +67,27 @@ function operadorValido(nombre: string) {
   return !OPERADORES_IGNORADOS.has((nombre || '').trim().toLowerCase());
 }
 
+function corredorDe(i: Incidencia) {
+  return (i.corredor || i.ubicacion || '').trim();
+}
+
+function enFiltroIncidencia(fecha: string, f: FiltrosIncidencias) {
+  const t = new Date(fecha).getTime();
+  if (Number.isNaN(t)) return false;
+  if (f.periodo === 'personalizado') {
+    if (f.desde && t < new Date(f.desde + 'T00:00:00').getTime()) return false;
+    if (f.hasta && t > new Date(f.hasta + 'T23:59:59').getTime()) return false;
+    return true;
+  }
+  const dias = f.periodo === '30' ? 30 : f.periodo === '90' ? 90 : 365;
+  return t >= Date.now() - dias * 86400000;
+}
+
 export function DashboardIncidencias() {
   const [datos, setDatos] = useState<Incidencia[]>([]);
-  const [f, setF] = useState<FiltrosDash>({ periodo: '365', region: 'Todas', comparativo: true });
+  const [f, setF] = useState<FiltrosIncidencias>({
+    periodo: '365', corredor: 'Todos', tipo: 'Todas', desde: '', hasta: ''
+  });
 
   useEffect(() => {
     let vivo = true;
@@ -76,12 +95,22 @@ export function DashboardIncidencias() {
     return () => { vivo = false; };
   }, []);
 
-  // base = historial con los 7 tipos visibles (respetando región); rows = además por periodo.
-  const base = useMemo(
-    () => datos.filter((i) => (f.region === 'Todas' || i.region === f.region) && tipoVisible(i.tipo)),
-    [datos, f.region]
-  );
-  const rows = useMemo(() => base.filter((i) => enPeriodo(i.fecha, f.periodo)), [base, f.periodo]);
+  const corredoresFiltro = useMemo(() => {
+    const m = new Map<string, string>();
+    datos.filter((i) => tipoVisible(i.tipo)).forEach((i) => {
+      const c = corredorDe(i);
+      if (c && !m.has(c.toLowerCase())) m.set(c.toLowerCase(), c);
+    });
+    return Array.from(m.values()).sort((a, b) => a.localeCompare(b));
+  }, [datos]);
+
+  // base = historial filtrado por corredor y tipo; rows = además por periodo/fechas.
+  const base = useMemo(() => datos.filter((i) =>
+    tipoVisible(i.tipo)
+    && (f.corredor === 'Todos' || corredorDe(i) === f.corredor)
+    && (f.tipo === 'Todas' || tipoCanonico(i.tipo) === f.tipo)
+  ), [datos, f.corredor, f.tipo]);
+  const rows = useMemo(() => base.filter((i) => enFiltroIncidencia(i.fecha, f)), [base, f]);
 
   const abiertas = rows.filter((i) => i.estatus === 'abierta').length;
   const criticas = rows.filter((i) => esCritica(i.tipo)).length;
@@ -115,11 +144,11 @@ export function DashboardIncidencias() {
     });
   }, [datos]);
 
-  const corredores = useMemo(() => {
+  const barrasCorredores = useMemo(() => {
     const m = new Map<string, number>();
     rows.forEach((i) => {
       if (!esCritica(i.tipo)) return;
-      const clave = (i.corredor || i.ubicacion || '').trim();
+      const clave = corredorDe(i);
       if (!clave) return;
       m.set(clave, (m.get(clave) ?? 0) + 1);
     });
@@ -170,7 +199,12 @@ export function DashboardIncidencias() {
 
   return (
     <>
-      <DashboardFilters value={f} onChange={setF} />
+      <FiltrosIncidenciasUI
+        value={f}
+        onChange={setF}
+        corredores={corredoresFiltro}
+        tipos={TIPOS_INCIDENCIA}
+      />
       <div className="kpis">
         <div className="kpi"><small>Incidencias en periodo</small><b>{rows.length}</b></div>
         <div className="kpi warn"><small>Abiertas</small><b>{abiertas}</b></div>
@@ -180,9 +214,8 @@ export function DashboardIncidencias() {
       <div className="dash-two">
         <div className="card"><h3>Incidencias por tipo</h3><BarList items={porTipo} /></div>
         <div className="card"><h3>Comparativo anual por mes</h3>
-          {f.comparativo
-            ? <><MonthlyCompare data={meses} /><small style={{ color: 'var(--muted)' }}>Azul 2025 · dorado 2026</small></>
-            : <div className="empty">Comparativo desactivado. Actívalo con el filtro «Comparativo anual».</div>}
+          <MonthlyCompare data={meses} />
+          <small style={{ color: 'var(--muted)' }}>Azul 2025 · dorado 2026</small>
         </div>
       </div>
 
@@ -190,7 +223,7 @@ export function DashboardIncidencias() {
         <div className="card"><h3>Mapa de calor geográfico</h3>
           <MapaCalor puntos={puntos} /></div>
         <div className="card"><h3>Incidencias críticas por corredor</h3>
-          <BarList items={corredores} tono="red" /></div>
+          <BarList items={barrasCorredores} tono="red" /></div>
       </div>
 
       <div className="dash-two" style={{ marginTop: 12 }}>
