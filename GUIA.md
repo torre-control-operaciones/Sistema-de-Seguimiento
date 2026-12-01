@@ -339,4 +339,13 @@ El mapa usa **Leaflet 1.9.4 + leaflet.heat 1.0.0 empaquetados localmente** con `
 - El degradado del calor va de azul a rojo y los puntos se agrupan con `radius: 25`, `blur: 18`, `maxZoom: 14` y `max: 5`, igual que el mapa de referencia.
 - Si el fondo no carga, revisa que la CSP de `app/layout.tsx` siga incluyendo `https://server.arcgisonline.com` en `img-src`.
 
-Para publicar esta versión, sube a GitHub los archivos modificados: `components/MapaCalor.tsx`, `components/Dashboards.tsx`, `components/DashboardFilters.tsx`, `components/Shell.tsx`, `app/globals.css`, `app/layout.tsx`, `package.json` y `package-lock.json`. Después espera a que el workflow de Pages termine en verde y abre la URL final con **Ctrl+F5**.
+---
+
+## 12. Captura desde Bitácoras
+
+- Bitácoras ya no muestra los botones de periodos ni **Solo con abiertas**. El botón **Nuevo operador** abre un modal donde se capturan **Nombre del operador** y **Numero de empleado**; el numero se guarda en `operadores.id`.
+- Cada fila de operador tiene un icono de incidencia. Al dar clic se abre el modal de captura con fecha/hora (botón **Ahora** para tomar la hora actual del equipo), concepto, unidades `T` con su estatus, remolques `R`, ubicación, coordenadas, tipo de contacto, ¿Contestó?, quien detecta y comentarios.
+- **No. de Siniestro** y **Ajustador** se habilitan solo para `Percance`, `Volcadura`, `Cristalazo` y `Vandalismo`; ambos son opcionales.
+- Al guardar, la incidencia se inserta en `public.incidencias` con `estatus = 'abierta'` y se emite el evento `sp-datos-cambiados`. Los dashboards se recargan solos; en Dashboard · Incidencias aparece cuando el tipo y la fecha caen dentro de los filtros activos.
+
+Para publicar esta versión, sube a GitHub los archivos modificados: `components/MapaCalor.tsx`, `components/Dashboards.tsx`, `components/FiltrosIncidencias.tsx`, `components/BitacorasView.tsx`, `components/Icons.tsx`, `components/DashboardFilters.tsx`, `components/Shell.tsx`, `app/globals.css`, `app/layout.tsx`, `lib/dataService.ts`, `package.json`, `package-lock.json` y `GUIA.md`. Después espera a que el workflow de Pages termine en verde y abre la URL final con **Ctrl+F5**.
