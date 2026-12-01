@@ -640,7 +640,9 @@ class SupabaseDataService implements DataService {
       datos.id_operador, datos.fecha, datos.hora || '', datos.tipo,
       datos.unidad, datos.no_siniestro || '', Date.now()
     ].join('|'));
-    const { data, error } = await this.sb()
+    // Sin .select(): el insert no depende de la política de lectura y no
+    // puede reportar un error falso si el registro ya se guardó.
+    const { error } = await this.sb()
       .from('incidencias')
       .insert({
         ...datos,
@@ -651,11 +653,37 @@ class SupabaseDataService implements DataService {
         causa_raiz: '',
         accion_correctiva: '',
         validacion_supervisor: ''
-      } as never)
-      .select()
-      .single();
+      } as never);
     if (error) throw error;
-    return data as unknown as Incidencia;
+    return {
+      id: idExterno,
+      id_externo: idExterno,
+      id_operador: datos.id_operador,
+      operador: datos.operador,
+      unidad: datos.unidad,
+      fecha: datos.fecha,
+      tipo: datos.tipo,
+      corredor: datos.corredor || '',
+      region: datos.region || 'Todas',
+      lat: datos.lat,
+      lng: datos.lng,
+      estatus: 'abierta',
+      causa_raiz: '',
+      accion_correctiva: '',
+      validacion_supervisor: '',
+      no_empleado: datos.no_empleado,
+      hora: datos.hora,
+      remolque_1: datos.remolque_1,
+      remolque_2: datos.remolque_2,
+      ubicacion: datos.ubicacion,
+      coordenadas: datos.coordenadas,
+      tipo_contacto: datos.tipo_contacto,
+      contesto: datos.contesto,
+      quien_detecta: datos.quien_detecta,
+      comentarios: datos.comentarios,
+      no_siniestro: datos.no_siniestro,
+      ajustador: datos.ajustador
+    } satisfies Incidencia;
   }
 
   async guardarSeguimiento(s: NuevoSeguimiento) {
