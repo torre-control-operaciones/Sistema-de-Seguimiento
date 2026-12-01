@@ -106,7 +106,7 @@ function mensajeError(e: unknown) {
     const code = typeof obj.code === 'string' ? obj.code : '';
     if (code === '23505') return 'Ese numero de empleado ya está registrado.';
     if (code === '42501') {
-      return 'Supabase rechazó el guardado por permisos. Ejecuta el paso 37 en Supabase y vuelve a intentar.';
+      return 'Supabase rechazó el guardado por permisos. Ejecuta los pasos 37 y 38 en Supabase y vuelve a intentar.';
     }
     const texto = [obj.message, obj.details, obj.hint]
       .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
