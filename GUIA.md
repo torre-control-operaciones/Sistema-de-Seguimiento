@@ -345,6 +345,7 @@ El mapa usa **Leaflet 1.9.4 + leaflet.heat 1.0.0 empaquetados localmente** con `
 
 - Bitácoras ya no muestra los botones de periodos ni **Solo con abiertas**. El botón **Nuevo operador** abre un modal donde se capturan **Nombre del operador** y **Numero de empleado**; el numero se guarda en `operadores.id`.
 - Si **Nuevo operador** responde con un error de permisos, ejecuta una vez `supabase/pasos/paso_37_permiso_operadores.sql`. Recrea las políticas de alta/edición de `operadores` para cualquier usuario activo, sin importar si es Gerencia o Coordinación.
+- Si falla **Nueva incidencia**, ejecuta `supabase/pasos/paso_38_permiso_incidencias.sql`. Hace lo mismo con `incidencias` y `seguimientos`, e incluye el permiso para cerrar incidencias.
 - Cada fila de operador tiene un icono de incidencia. Al dar clic se abre el modal de captura con fecha/hora (botón **Ahora** para tomar la hora actual del equipo), concepto, unidades `T` con su estatus, remolques `R`, ubicación, coordenadas, tipo de contacto, ¿Contestó?, quien detecta y comentarios.
 - **No. de Siniestro** y **Ajustador** se habilitan solo para `Percance`, `Volcadura`, `Cristalazo` y `Vandalismo`; ambos son opcionales.
 - Al guardar, la incidencia se inserta en `public.incidencias` con `estatus = 'abierta'` y se emite el evento `sp-datos-cambiados`. Los dashboards se recargan solos; en Dashboard · Incidencias aparece cuando el tipo y la fecha caen dentro de los filtros activos.
