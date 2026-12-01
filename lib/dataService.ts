@@ -603,7 +603,9 @@ class SupabaseDataService implements DataService {
     }));
   }
   async crearOperador(datos: { id: string; nombre: string }) {
-    const { data, error } = await this.sb()
+    // Sin .select(): si la política de SELECT fallara, el insert ya se habría
+    // guardado y la app mostraría un error falso. La lista se recarga después.
+    const { error } = await this.sb()
       .from('operadores')
       .insert({
         id: datos.id,
@@ -614,11 +616,23 @@ class SupabaseDataService implements DataService {
         incidencias_mes: 0,
         abiertas: 0,
         material: 'Al corriente'
-      } as never)
-      .select()
-      .single();
+      } as never);
     if (error) throw error;
-    return data as unknown as Operador;
+    return {
+      id: datos.id,
+      nombre: datos.nombre,
+      unidad: '',
+      semaforo: 'verde',
+      puntaje: 100,
+      incidenciasMes: 0,
+      ultimaIncidencia: '',
+      abiertas: 0,
+      material: 'Al corriente',
+      telefono: '',
+      contacto: '',
+      parentesco: '',
+      base: ''
+    } satisfies Operador;
   }
 
   async crearIncidencia(datos: DatosNuevaIncidencia) {
