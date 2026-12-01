@@ -1,11 +1,42 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Icon } from './Icons';
-import { dataService } from '@/lib/dataService';
-import type { Operador, Semaforo } from '@/lib/types';
+import { DATOS_CAMBIADOS, dataService } from '@/lib/dataService';
+import { coordDeUbicacion } from '@/lib/geo';
+import type { Operador, Semaforo, Unidad } from '@/lib/types';
 
 type Orden = 'nombre' | 'incidencias' | 'abiertas' | 'puntaje';
+type Modal = { modo: 'operador' } | { modo: 'incidencia'; operador: Operador } | null;
+
+type IncidenciaForm = {
+  fecha: string;
+  hora: string;
+  concepto: string;
+  no_siniestro: string;
+  ajustador: string;
+  unidad: string;
+  remolque_1: string;
+  remolque_2: string;
+  ubicacion: string;
+  coordenadas: string;
+  tipo_contacto: string;
+  contesto: string;
+  quien_detecta: string;
+  comentarios: string;
+  error: string;
+  guardando: boolean;
+};
+
+const CONCEPTOS = [
+  'Cámara cubierta', 'Exceso de velocidad', 'Falla mecánica', 'GPS no posiciona',
+  'Percance', 'Detención de autoridades', 'Robo consumado', 'Robo parcial',
+  'Robo recuperado', 'Robo frustrado', 'Cristalazo', 'Vandalismo', 'Volcadura'
+];
+
+const CON_SINIESTRO = new Set(
+  ['Percance', 'Volcadura', 'Cristalazo', 'Vandalismo'].map((x) => x.toLowerCase())
+);
 
 function badgeSem(s: Semaforo) {
   const cls = s === 'rojo' ? 'badge r' : s === 'amarillo' ? 'badge a' : 'badge g';
@@ -13,29 +44,109 @@ function badgeSem(s: Semaforo) {
   return <span className={cls}>{icon} {s[0].toUpperCase() + s.slice(1)}</span>;
 }
 
+function requiereSiniestro(concepto: string) {
+  return CON_SINIESTRO.has((concepto || '').trim().toLowerCase());
+}
+
+function ahoraLocal() {
+  const d = new Date();
+  const dos = (n: number) => String(n).padStart(2, '0');
+  return {
+    fecha: `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}`,
+    hora: `${dos(d.getHours())}:${dos(d.getMinutes())}`
+  };
+}
+
+function inicialIncidencia(): IncidenciaForm {
+  const ahora = ahoraLocal();
+  return {
+    fecha: ahora.fecha,
+    hora: ahora.hora,
+    concepto: '',
+    no_siniestro: '',
+    ajustador: '',
+    unidad: '',
+    remolque_1: '',
+    remolque_2: '',
+    ubicacion: '',
+    coordenadas: '',
+    tipo_contacto: '',
+    contesto: '',
+    quien_detecta: '',
+    comentarios: '',
+    error: '',
+    guardando: false
+  };
+}
+
+function estatusUnidad(v: string) {
+  const s = (v || '').trim().toLowerCase();
+  if (s.includes('corral') || s.includes('taller')) return 'Corralón';
+  if (s.startsWith('inac') || s.includes('baja')) return 'Inactiva';
+  if (s.startsWith('act')) return 'Activa';
+  return v || 'Sin estatus';
+}
+
+function coordenadasDe(coordenadas: string, ubicacion: string): [number, number] {
+  const nums = (coordenadas.match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
+  const esLat = (n: number) => n >= 14 && n <= 33;
+  const esLng = (n: number) => n >= -118 && n <= -86;
+  if (nums.length >= 2) {
+    const [a, b] = nums;
+    if (esLat(a) && esLng(b)) return [a, b];
+    if (esLng(a) && esLat(b)) return [b, a];
+  }
+  return coordDeUbicacion(ubicacion) || [0, 0];
+}
+
+function mensajeError(e: unknown) {
+  return e instanceof Error ? e.message : 'No se pudo guardar la información.';
+}
+
 export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirForm?: boolean) => void }) {
   const [rows, setRows] = useState<Operador[]>([]);
+  const [unidades, setUnidades] = useState<Unidad[]>([]);
   const [q, setQ] = useState('');
-  const [periodo, setPeriodo] = useState<'30' | '90' | '365'>('30');
   const [sem, setSem] = useState<Semaforo | 'todos'>('todos');
-  const [soloAbiertas, setSoloAbiertas] = useState(false);
   const [orden, setOrden] = useState<Orden>('incidencias');
+  const [modal, setModal] = useState<Modal>(null);
+  const [opForm, setOpForm] = useState({ nombre: '', numero: '', error: '', guardando: false });
+  const [incForm, setIncForm] = useState<IncidenciaForm>(inicialIncidencia);
+  const [aviso, setAviso] = useState('');
+  const avisoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cargar = useCallback(async (vivo: () => boolean = () => true) => {
+    const [ops, uns] = await Promise.all([dataService.getOperadores(), dataService.getUnidades()]);
+    if (vivo()) {
+      setRows([...ops]);
+      setUnidades([...uns]);
+    }
+  }, []);
 
   useEffect(() => {
     let vivo = true;
-    dataService.getOperadores().then((d) => { if (vivo) setRows(d); });
-    return () => { vivo = false; };
-  }, []);
+    void cargar(() => vivo);
+    function actualizar() { void cargar(() => vivo); }
+    window.addEventListener(DATOS_CAMBIADOS, actualizar);
+    return () => {
+      vivo = false;
+      window.removeEventListener(DATOS_CAMBIADOS, actualizar);
+    };
+  }, [cargar]);
+
+  function avisar(mensaje: string) {
+    setAviso(mensaje);
+    if (avisoTimer.current) clearTimeout(avisoTimer.current);
+    avisoTimer.current = setTimeout(() => setAviso(''), 2800);
+  }
 
   const filtradas = useMemo(() => {
     const texto = q.trim().toLowerCase();
-    const factor = periodo === '30' ? 1 : periodo === '90' ? 3 : 12;
     const out = rows.filter((r) => {
-      if (texto && ![r.nombre, r.id, r.unidad].some((v) => v.toLowerCase().includes(texto))) return false;
+      if (texto && ![r.nombre, r.id, r.unidad].some((v) => (v || '').toLowerCase().includes(texto))) return false;
       if (sem !== 'todos' && r.semaforo !== sem) return false;
-      if (soloAbiertas && r.abiertas === 0) return false;
       return true;
-    }).map((r) => ({ ...r, incidenciasMes: Math.min(9, r.incidenciasMes * factor) }));
+    });
     out.sort((a, b) => {
       if (orden === 'nombre') return a.nombre.localeCompare(b.nombre);
       if (orden === 'abiertas') return b.abiertas - a.abiertas;
@@ -43,12 +154,109 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
       return b.incidenciasMes - a.incidenciasMes;
     });
     return out;
-  }, [rows, q, periodo, sem, soloAbiertas, orden]);
+  }, [rows, q, sem, orden]);
+
+  const unidadesT = useMemo(() => unidades
+    .filter((u) => /^T/i.test((u.id_eco || '').trim()))
+    .sort((a, b) => a.id_eco.localeCompare(b.id_eco)), [unidades]);
+
+  const unidadesR = useMemo(() => unidades
+    .filter((u) => /^R/i.test((u.id_eco || '').trim()))
+    .sort((a, b) => a.id_eco.localeCompare(b.id_eco)), [unidades]);
 
   const activos = rows.length;
   const conAbiertas = rows.filter((r) => r.abiertas > 0).length;
   const vencidos = rows.filter((r) => r.material === '1 vencido').length;
   const rojo = rows.filter((r) => r.semaforo === 'rojo').length;
+  const conSiniestro = requiereSiniestro(incForm.concepto);
+
+  function abrirOperador() {
+    setOpForm({ nombre: '', numero: '', error: '', guardando: false });
+    setModal({ modo: 'operador' });
+  }
+
+  function abrirIncidencia(operador: Operador) {
+    setIncForm(inicialIncidencia());
+    setModal({ modo: 'incidencia', operador });
+  }
+
+  function cerrar() {
+    if (opForm.guardando || incForm.guardando) return;
+    setModal(null);
+  }
+
+  async function guardarOperador(e: FormEvent) {
+    e.preventDefault();
+    const nombre = opForm.nombre.trim();
+    const numero = opForm.numero.trim();
+    if (!nombre || !numero) {
+      setOpForm((f) => ({ ...f, error: 'Captura el nombre del operador y el numero de empleado.' }));
+      return;
+    }
+    if (rows.some((r) => r.id.trim().toLowerCase() === numero.toLowerCase())) {
+      setOpForm((f) => ({ ...f, error: 'Ese numero de empleado ya está registrado.' }));
+      return;
+    }
+    setOpForm((f) => ({ ...f, error: '', guardando: true }));
+    try {
+      await dataService.crearOperador({ id: numero, nombre: nombre.toUpperCase() });
+      await cargar();
+      setModal(null);
+      avisar('Operador guardado correctamente.');
+    } catch (err) {
+      setOpForm((f) => ({ ...f, error: mensajeError(err), guardando: false }));
+    }
+  }
+
+  async function guardarIncidencia(e: FormEvent) {
+    e.preventDefault();
+    if (!modal || modal.modo !== 'incidencia') return;
+    const operador = modal.operador;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(incForm.fecha) || !/^\d{2}:\d{2}$/.test(incForm.hora)) {
+      setIncForm((f) => ({ ...f, error: 'Captura una fecha y una hora válidas.' }));
+      return;
+    }
+    if (!incForm.concepto) {
+      setIncForm((f) => ({ ...f, error: 'Selecciona un concepto.' }));
+      return;
+    }
+    if (!incForm.unidad) {
+      setIncForm((f) => ({ ...f, error: 'Selecciona una unidad.' }));
+      return;
+    }
+    setIncForm((f) => ({ ...f, error: '', guardando: true }));
+    try {
+      const [lat, lng] = coordenadasDe(incForm.coordenadas, incForm.ubicacion);
+      await dataService.crearIncidencia({
+        id_operador: operador.id,
+        operador: (operador.nombre || '').toUpperCase(),
+        no_empleado: operador.id,
+        unidad: incForm.unidad,
+        remolque_1: incForm.remolque_1 || undefined,
+        remolque_2: incForm.remolque_2 || undefined,
+        fecha: `${incForm.fecha}T${incForm.hora}:00Z`,
+        hora: incForm.hora,
+        tipo: incForm.concepto,
+        ubicacion: incForm.ubicacion.trim(),
+        coordenadas: incForm.coordenadas.trim(),
+        lat,
+        lng,
+        tipo_contacto: incForm.tipo_contacto || undefined,
+        contesto: incForm.contesto || undefined,
+        quien_detecta: incForm.quien_detecta || undefined,
+        comentarios: incForm.comentarios.trim(),
+        no_siniestro: conSiniestro ? incForm.no_siniestro.trim() || undefined : undefined,
+        ajustador: conSiniestro ? incForm.ajustador.trim() || undefined : undefined,
+        corredor: incForm.ubicacion.trim(),
+        region: 'Todas'
+      });
+      await cargar();
+      setModal(null);
+      avisar('Incidencia guardada. Dashboard · Incidencias actualizado.');
+    } catch (err) {
+      setIncForm((f) => ({ ...f, error: mensajeError(err), guardando: false }));
+    }
+  }
 
   return (
     <>
@@ -64,14 +272,10 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
           <Icon name="i-search" />
           <input placeholder="Buscar operador, ID o unidad" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
-        <span className={'chip' + (periodo === '30' ? ' on' : '')} onClick={() => setPeriodo('30')}>30 días</span>
-        <span className={'chip' + (periodo === '90' ? ' on' : '')} onClick={() => setPeriodo('90')}>90 días</span>
-        <span className={'chip' + (periodo === '365' ? ' on' : '')} onClick={() => setPeriodo('365')}>12 meses</span>
         <span className={'chip' + (sem === 'todos' ? ' on' : '')} onClick={() => setSem('todos')}>Todos</span>
         <span className={'chip' + (sem === 'rojo' ? ' on' : '')} onClick={() => setSem('rojo')}>Rojo</span>
         <span className={'chip' + (sem === 'amarillo' ? ' on' : '')} onClick={() => setSem('amarillo')}>Amarillo</span>
         <span className={'chip' + (sem === 'verde' ? ' on' : '')} onClick={() => setSem('verde')}>Verde</span>
-        <span className={'chip' + (soloAbiertas ? ' on' : '')} onClick={() => setSoloAbiertas(!soloAbiertas)}>Solo con abiertas</span>
         <label className="field" style={{ minWidth: 170 }}>
           Orden
           <select value={orden} onChange={(e) => setOrden(e.target.value as Orden)}
@@ -82,8 +286,8 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
             <option value="nombre">Nombre</option>
           </select>
         </label>
-        <button className="btn primary" onClick={() => onOpen(rows[0]?.id || '', true)}>
-          <Icon name="i-plus" />Nuevo seguimiento
+        <button className="btn primary" onClick={abrirOperador}>
+          <Icon name="i-plus" />Nuevo operador
         </button>
       </div>
 
@@ -91,6 +295,7 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
         <table className="tbl">
           <thead>
             <tr>
+              <th aria-label="Incidencia" />
               <th>Operador</th><th>ID</th><th>Unidad</th><th>Inc. mes</th>
               <th>Última incidencia</th><th>Abiertas</th><th>Material</th><th>Semáforo</th>
             </tr>
@@ -98,6 +303,14 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
           <tbody>
             {filtradas.map((r) => (
               <tr key={r.id} onClick={() => onOpen(r.id)}>
+                <td>
+                  <button type="button" className="row-alert"
+                    aria-label={'Nueva incidencia para ' + r.nombre}
+                    title="Registrar incidencia"
+                    onClick={(e) => { e.stopPropagation(); abrirIncidencia(r); }}>
+                    <Icon name="i-alert" />
+                  </button>
+                </td>
                 <td>{r.nombre}</td>
                 <td>{r.id}</td>
                 <td>{r.unidad}</td>
@@ -120,6 +333,186 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
         </table>
         {filtradas.length === 0 && <div className="empty">No hay operadores con estos filtros.</div>}
       </div>
+
+      {modal?.modo === 'operador' && (
+        <div className="modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) cerrar(); }}>
+          <form className="modal-card" onSubmit={guardarOperador}>
+            <div className="modal-head">
+              <div><h3>Nuevo operador</h3><p>Captura el nombre y el numero de empleado.</p></div>
+              <button type="button" className="modal-close" aria-label="Cerrar" onClick={cerrar}>×</button>
+            </div>
+            <div className="modal-grid">
+              <div className="modal-field">
+                <label htmlFor="opNombre">Nombre del operador</label>
+                <input id="opNombre" required autoFocus value={opForm.nombre}
+                  onChange={(e) => setOpForm((f) => ({ ...f, nombre: e.target.value, error: '' }))} />
+              </div>
+              <div className="modal-field">
+                <label htmlFor="opNumero">Numero de empleado</label>
+                <input id="opNumero" required inputMode="numeric" value={opForm.numero}
+                  onChange={(e) => setOpForm((f) => ({ ...f, numero: e.target.value, error: '' }))} />
+              </div>
+              {opForm.error && <div className="modal-error">{opForm.error}</div>}
+            </div>
+            <div className="modal-actions">
+              <button type="button" className="btn ghost" onClick={cerrar} disabled={opForm.guardando}>Cancelar</button>
+              <button type="submit" className="btn primary" disabled={opForm.guardando}>
+                {opForm.guardando ? 'Guardando...' : 'Guardar'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {modal?.modo === 'incidencia' && (
+        <div className="modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) cerrar(); }}>
+          <form className="modal-card" onSubmit={guardarIncidencia}>
+            <div className="modal-head">
+              <div>
+                <h3>Nueva incidencia</h3>
+                <p>{modal.operador.nombre} · Numero de empleado {modal.operador.id}</p>
+              </div>
+              <button type="button" className="modal-close" aria-label="Cerrar" onClick={cerrar}>×</button>
+            </div>
+
+            <div className="modal-grid">
+              <div className="modal-field">
+                <label htmlFor="incFecha">Fecha</label>
+                <input id="incFecha" type="date" required value={incForm.fecha}
+                  onChange={(e) => setIncForm((f) => ({ ...f, fecha: e.target.value, error: '' }))} />
+              </div>
+              <div className="modal-field">
+                <label htmlFor="incHora">Hora</label>
+                <div className="modal-inline">
+                  <input id="incHora" type="time" required value={incForm.hora}
+                    onChange={(e) => setIncForm((f) => ({ ...f, hora: e.target.value, error: '' }))} />
+                  <button type="button" className="btn ghost" onClick={() => {
+                    const ahora = ahoraLocal();
+                    setIncForm((f) => ({ ...f, fecha: ahora.fecha, hora: ahora.hora, error: '' }));
+                  }}>Ahora</button>
+                </div>
+              </div>
+
+              <div className="modal-field modal-full">
+                <label htmlFor="incConcepto">Concepto</label>
+                <select id="incConcepto" required value={incForm.concepto}
+                  onChange={(e) => {
+                    const concepto = e.target.value;
+                    setIncForm((f) => ({
+                      ...f,
+                      concepto,
+                      no_siniestro: requiereSiniestro(concepto) ? f.no_siniestro : '',
+                      ajustador: requiereSiniestro(concepto) ? f.ajustador : '',
+                      error: ''
+                    }));
+                  }}>
+                  <option value="">Selecciona un concepto</option>
+                  {CONCEPTOS.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+
+              <div className="modal-field">
+                <label htmlFor="incSiniestro">
+                  No. de Siniestro {!conSiniestro && <small> (opcional, se habilita con Percance, Volcadura, Cristalazo o Vandalismo)</small>}
+                </label>
+                <input id="incSiniestro" disabled={!conSiniestro} placeholder="Opcional" value={incForm.no_siniestro}
+                  onChange={(e) => setIncForm((f) => ({ ...f, no_siniestro: e.target.value, error: '' }))} />
+              </div>
+              <div className="modal-field">
+                <label htmlFor="incAjustador">Ajustador</label>
+                <input id="incAjustador" disabled={!conSiniestro} placeholder="Opcional" value={incForm.ajustador}
+                  onChange={(e) => setIncForm((f) => ({ ...f, ajustador: e.target.value, error: '' }))} />
+              </div>
+
+              <div className="modal-field">
+                <label htmlFor="incUnidad">Unidad</label>
+                <select id="incUnidad" required value={incForm.unidad}
+                  onChange={(e) => setIncForm((f) => ({ ...f, unidad: e.target.value, error: '' }))}>
+                  <option value="">Selecciona una unidad</option>
+                  {unidadesT.map((u) => (
+                    <option key={u.id_eco} value={u.id_eco}>{u.id_eco} · {estatusUnidad(u.estatus)}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="modal-field">
+                <label htmlFor="incRemolque1">Remolque 1</label>
+                <select id="incRemolque1" value={incForm.remolque_1}
+                  onChange={(e) => setIncForm((f) => ({ ...f, remolque_1: e.target.value, error: '' }))}>
+                  <option value="">Sin remolque</option>
+                  {unidadesR.map((u) => (
+                    <option key={u.id_eco} value={u.id_eco}>{u.id_eco} · {estatusUnidad(u.estatus)}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="modal-field">
+                <label htmlFor="incRemolque2">Remolque 2</label>
+                <select id="incRemolque2" value={incForm.remolque_2}
+                  onChange={(e) => setIncForm((f) => ({ ...f, remolque_2: e.target.value, error: '' }))}>
+                  <option value="">Sin remolque</option>
+                  {unidadesR.map((u) => (
+                    <option key={u.id_eco} value={u.id_eco}>{u.id_eco} · {estatusUnidad(u.estatus)}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="modal-field">
+                <label htmlFor="incUbicacion">Ubicación</label>
+                <input id="incUbicacion" value={incForm.ubicacion}
+                  onChange={(e) => setIncForm((f) => ({ ...f, ubicacion: e.target.value, error: '' }))} />
+              </div>
+              <div className="modal-field">
+                <label htmlFor="incCoordenadas">Coordenadas</label>
+                <input id="incCoordenadas" placeholder="Ej. 19.43, -99.13" value={incForm.coordenadas}
+                  onChange={(e) => setIncForm((f) => ({ ...f, coordenadas: e.target.value, error: '' }))} />
+              </div>
+              <div className="modal-field">
+                <label htmlFor="incContacto">Tipo de contacto</label>
+                <select id="incContacto" value={incForm.tipo_contacto}
+                  onChange={(e) => setIncForm((f) => ({ ...f, tipo_contacto: e.target.value, error: '' }))}>
+                  <option value="">Sin dato</option>
+                  <option value="llamada">llamada</option>
+                  <option value="whatsapp">whatsapp</option>
+                </select>
+              </div>
+              <div className="modal-field">
+                <label htmlFor="incContesto">¿Contestó?</label>
+                <select id="incContesto" value={incForm.contesto}
+                  onChange={(e) => setIncForm((f) => ({ ...f, contesto: e.target.value, error: '' }))}>
+                  <option value="">Sin dato</option>
+                  <option value="Sí">Sí</option>
+                  <option value="No">No</option>
+                </select>
+              </div>
+              <div className="modal-field">
+                <label htmlFor="incDetecta">Quien detecta</label>
+                <select id="incDetecta" value={incForm.quien_detecta}
+                  onChange={(e) => setIncForm((f) => ({ ...f, quien_detecta: e.target.value, error: '' }))}>
+                  <option value="">Sin dato</option>
+                  <option value="Sodisa">Sodisa</option>
+                  <option value="SIS">SIS</option>
+                  <option value="No Aplica">No Aplica</option>
+                </select>
+              </div>
+
+              <div className="modal-field modal-full">
+                <label htmlFor="incComentarios">Comentarios</label>
+                <textarea id="incComentarios" rows={3} value={incForm.comentarios}
+                  onChange={(e) => setIncForm((f) => ({ ...f, comentarios: e.target.value, error: '' }))} />
+              </div>
+
+              {incForm.error && <div className="modal-error">{incForm.error}</div>}
+            </div>
+
+            <div className="modal-actions">
+              <button type="button" className="btn ghost" onClick={cerrar} disabled={incForm.guardando}>Cancelar</button>
+              <button type="submit" className="btn primary" disabled={incForm.guardando}>
+                {incForm.guardando ? 'Guardando...' : 'Guardar'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {aviso && <div className="toast">{aviso}</div>}
     </>
   );
 }

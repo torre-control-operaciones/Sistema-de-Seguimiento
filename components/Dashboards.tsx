@@ -6,7 +6,7 @@ import FiltrosIncidenciasUI, { type FiltrosIncidencias } from './FiltrosIncidenc
 import { BarList, GeoBubbles, MonthlyCompare, PieChart, WeekHourHeat } from './charts';
 import MapaCalor, { type PuntoMapa } from './MapaCalor';
 import { coordDeUbicacion } from '@/lib/geo';
-import { dataService, ESTADOS_CAMARA, SEMANAS_CAMARA } from '@/lib/dataService';
+import { DATOS_CAMBIADOS, dataService, ESTADOS_CAMARA, SEMANAS_CAMARA } from '@/lib/dataService';
 import type { Camara, EventoVelocidad, Incidencia, ParametroProveedor } from '@/lib/types';
 
 function enPeriodo(fecha: string, periodo: FiltrosDash['periodo']) {
@@ -91,8 +91,15 @@ export function DashboardIncidencias() {
 
   useEffect(() => {
     let vivo = true;
-    dataService.getIncidencias().then((d) => { if (vivo) setDatos(d); });
-    return () => { vivo = false; };
+    const cargar = () => {
+      dataService.getIncidencias().then((d) => { if (vivo) setDatos([...d]); });
+    };
+    cargar();
+    window.addEventListener(DATOS_CAMBIADOS, cargar);
+    return () => {
+      vivo = false;
+      window.removeEventListener(DATOS_CAMBIADOS, cargar);
+    };
   }, []);
 
   const corredoresFiltro = useMemo(() => {
