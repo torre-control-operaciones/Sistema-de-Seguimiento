@@ -193,6 +193,29 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .empty{border:1.5px dashed #C9D1EA;border-radius:var(--r-lg);padding:32px;text-align:center;color:var(--muted)}
 .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:12px 20px;border-radius:14px;font-size:13px;box-shadow:0 12px 30px rgba(0,0,0,.35);z-index:50}
 
+/* ===== 6.1 DASHBOARDS ===== */
+.dash-upper{text-transform:uppercase}
+.dash-map-grid{display:grid;gap:12px;grid-template-columns:minmax(0,1.8fr) minmax(280px,1fr);align-items:start}
+.dash-two{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.mapa-calor{position:relative;height:520px;background:#eef4fa;border-radius:var(--r-md);overflow:hidden}
+.mapa-calor .leaflet-container{width:100%;height:100%;font-family:var(--font);font-size:12px;background:#eef4fa}
+.mapa-leyenda{position:absolute;left:12px;bottom:12px;z-index:600;display:flex;align-items:center;gap:8px;
+  background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:999px;padding:6px 12px;
+  font-size:10px;letter-spacing:.04em;color:var(--muted)}
+.mapa-leyenda-barra{width:120px;height:10px;border-radius:999px;border:1px solid rgba(10,10,10,.15)}
+.mapa-error{position:absolute;inset:0;z-index:700;display:flex;align-items:center;justify-content:center;
+  text-align:center;padding:20px;background:rgba(238,244,250,.96);color:var(--muted);font-size:12px}
+.mapa-pop{display:grid;gap:3px;font-size:12px;min-width:160px}
+.mapa-pop b{font-size:12px}
+.mapa-pop span{color:#4a5578}
+@media (max-width:1100px){
+  .dash-map-grid{grid-template-columns:1fr}
+}
+@media (max-width:760px){
+  .dash-two{grid-template-columns:1fr}
+  .mapa-calor{height:360px}
+}
+
 /* ===== 7. RESPONSIVO ===== */
 @media (max-width:900px){
   #app{padding:0}
