@@ -334,6 +334,7 @@ El mapa usa **Leaflet 1.9.4 + leaflet.heat 1.0.0 empaquetados localmente** con `
 - Los IDs numéricos que había en `COORDENADAS` se ignoran: no se dibujan puntos falsos.
 - El popup muestra tipo, ubicación, fecha, hora y operador; todos los textos del dashboard se ven en MAYÚSCULAS por CSS.
 - El tipo `Robo` que aparece en el CSV real se cuenta y se muestra como `Robo parcial`; las demás etiquetas se respetan tal cual.
+- En Dashboard · Incidencias se conservan las tarjetas **Incidencias por tipo**, **Comparativo anual por mes** y el filtro **Comparativo anual**; solo se omiten los KPIs individuales por tipo.
 - El degradado del calor va de azul a rojo y los puntos se agrupan con `radius: 25`, `blur: 18`, `maxZoom: 14` y `max: 5`, igual que el mapa de referencia.
 - Si el fondo no carga, revisa que la CSP de `app/layout.tsx` siga incluyendo `https://server.arcgisonline.com` en `img-src`.
 
