@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import DashboardFilters, { type FiltrosDash } from './DashboardFilters';
-import { BarList, GeoBubbles, MonthlyCompare, PieChart, WeekHourHeat } from './charts';
+import { BarList, GeoBubbles, PieChart, WeekHourHeat } from './charts';
+import MapaCalor, { type PuntoMapa } from './MapaCalor';
 import { coordDeUbicacion } from '@/lib/geo';
 import { dataService, ESTADOS_CAMARA, SEMANAS_CAMARA } from '@/lib/dataService';
 import type { Camara, EventoVelocidad, Incidencia, ParametroProveedor } from '@/lib/types';
@@ -15,20 +16,41 @@ function enPeriodo(fecha: string, periodo: FiltrosDash['periodo']) {
 const PALABRAS_CRITICAS = ['robo', 'volcadura', 'percance'];
 const OPERADORES_IGNORADOS = new Set(['', '-', '—', 'nd', 'n/d', 'n/a', 'estacionado', 'sin operador', 'sin dato']);
 
+// Tipos que se muestran en Dashboard · Incidencias (coincidencia exacta, sin acentos).
+const TIPOS_VISIBLES = new Set([
+  'percance',
+  'robo consumado',
+  'robo parcial',
+  'robo frustrado',
+  'cristalazo',
+  'volcadura',
+  'vandalismo'
+]);
+
+function normalizaTipo(tipo: string) {
+  const t = (tipo || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ');
+  // El CSV real trae "Robo" sin especificar: se contabiliza como "Robo parcial".
+  return t === 'robo' ? 'robo parcial' : t;
+}
+
+function tipoParaMostrar(tipo: string) {
+  const t = (tipo || '').trim();
+  return t.toLowerCase() === 'robo' ? 'Robo parcial' : t || 'Incidencia';
+}
+
+function tipoVisible(tipo: string) {
+  return TIPOS_VISIBLES.has(normalizaTipo(tipo));
+}
+
 function esCritica(tipo: string) {
   const t = (tipo || '').toLowerCase();
   return PALABRAS_CRITICAS.some((p) => t.includes(p));
 }
-
-function enRango(fecha: string, inicio: Date, fin: Date) {
-  const t = new Date(fecha).getTime();
-  return Number.isFinite(t) && t >= inicio.getTime() && t <= fin.getTime();
-}
-
-// Comparativo anual: "2025" = 30 jun 2025 - 29 jun 2026; "2026" = 30 jun 2026 - 29 jun 2027.
-// Se usan componentes UTC porque la importación guarda fecha+hora tal como vienen en el archivo.
-const PERIODO_2025 = { inicio: new Date(Date.UTC(2025, 5, 30)), fin: new Date(Date.UTC(2026, 5, 29, 23, 59, 59, 999)) };
-const PERIODO_2026 = { inicio: new Date(Date.UTC(2026, 5, 30)), fin: new Date(Date.UTC(2027, 5, 29, 23, 59, 59, 999)) };
 
 function operadorValido(nombre: string) {
   return !OPERADORES_IGNORADOS.has((nombre || '').trim().toLowerCase());
@@ -36,7 +58,7 @@ function operadorValido(nombre: string) {
 
 export function DashboardIncidencias() {
   const [datos, setDatos] = useState<Incidencia[]>([]);
-  const [f, setF] = useState<FiltrosDash>({ periodo: '365', region: 'Todas', comparativo: true });
+  const [f, setF] = useState<FiltrosDash>({ periodo: '365', region: 'Todas', comparativo: false });
 
   useEffect(() => {
     let vivo = true;
@@ -44,25 +66,13 @@ export function DashboardIncidencias() {
     return () => { vivo = false; };
   }, []);
 
-  // base = todo el historial (respetando región); rows = además filtrado por periodo.
+  // base = historial con los 7 tipos visibles (respetando región); rows = además por periodo.
   const base = useMemo(
-    () => datos.filter((i) => f.region === 'Todas' || i.region === f.region),
+    () => datos.filter((i) => (f.region === 'Todas' || i.region === f.region) && tipoVisible(i.tipo)),
     [datos, f.region]
   );
   const rows = useMemo(() => base.filter((i) => enPeriodo(i.fecha, f.periodo)), [base, f.periodo]);
 
-  const porTipo = useMemo(() => {
-    const m = new Map<string, number>();
-    rows.forEach((i) => {
-      const tipo = (i.tipo || '').trim() || 'Sin tipo';
-      m.set(tipo, (m.get(tipo) ?? 0) + 1);
-    });
-    return Array.from(m, ([label, value]) => ({ label, value }))
-      .sort((a, b) => b.value - a.value || a.label.localeCompare(b.label))
-      .slice(0, 10);
-  }, [rows]);
-
-  const abiertas = rows.filter((i) => i.estatus === 'abierta').length;
   const criticas = rows.filter((i) => esCritica(i.tipo)).length;
 
   const corredores = useMemo(() => {
@@ -94,83 +104,50 @@ export function DashboardIncidencias() {
       .slice(0, 10);
   }, [base]);
 
-  const meses = useMemo(() => {
-    const del2025 = base.filter((i) => enRango(i.fecha, PERIODO_2025.inicio, PERIODO_2025.fin));
-    const del2026 = base.filter((i) => enRango(i.fecha, PERIODO_2026.inicio, PERIODO_2026.fin));
-    const cuenta = (lista: Incidencia[], mes: number) =>
-      lista.reduce((s, i) => s + (new Date(i.fecha).getUTCMonth() === mes ? 1 : 0), 0);
-    return Array.from({ length: 12 }, (_, k) => {
-      const mes = (6 + k) % 12; // jul -> jun
-      return {
-        mes: new Date(2026, mes, 1).toLocaleString('es-MX', { month: 'short' }),
-        a: cuenta(del2025, mes),
-        b: cuenta(del2026, mes)
-      };
-    });
-  }, [base]);
-
-  // Puntos del mapa: primero lat/lng reales; si faltan, se usa UBICACION
-  // con el catálogo aproximado de lib/geo.ts.
-  const puntosGeo = useMemo(() => {
-    const puntos: { lat: number; lng: number; label: string; valor: number; aprox?: boolean }[] = [];
+  // Puntos del mapa: coordenada real si existe; si no, la deducida de UBICACION.
+  const puntos = useMemo<PuntoMapa[]>(() => {
+    const lista: PuntoMapa[] = [];
     rows.forEach((i) => {
       const lat = Number(i.lat);
       const lng = Number(i.lng);
+      const base = {
+        tipo: tipoParaMostrar(i.tipo),
+        ubicacion: i.ubicacion || '',
+        fecha: i.fecha ? i.fecha.slice(0, 10) : '',
+        hora: i.hora || '',
+        operador: i.operador || ''
+      };
       if (Number.isFinite(lat) && Number.isFinite(lng)
         && lat >= 14 && lat <= 33 && lng >= -118 && lng <= -86) {
-        puntos.push({
-          lat, lng, valor: 1,
-          label: `${i.tipo} · ${i.ubicacion || i.operador || 'Sin ubicación'}`
-        });
+        lista.push({ ...base, lat, lng, aprox: false });
         return;
       }
       const c = coordDeUbicacion(i.ubicacion || '');
-      if (c) {
-        puntos.push({
-          lat: c[0], lng: c[1], valor: 1, aprox: true,
-          label: `${i.tipo} · ${i.ubicacion}`
-        });
-      }
+      if (c) lista.push({ ...base, lat: c[0], lng: c[1], aprox: true });
     });
-    return puntos;
+    return lista;
   }, [rows]);
 
   return (
     <>
-      <DashboardFilters value={f} onChange={setF} />
+      <DashboardFilters value={f} onChange={setF} ocultarComparativo />
       <div className="kpis">
         <div className="kpi"><small>Incidencias en periodo</small><b>{rows.length}</b></div>
-        <div className="kpi warn"><small>Abiertas</small><b>{abiertas}</b></div>
         <div className="kpi danger"><small>Críticas</small><b>{criticas}</b></div>
       </div>
-      <div className="kpis" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(110px,1fr))' }}>
-        {porTipo.map((t) => <div className="kpi" key={t.label}><small>{t.label}</small><b>{t.value}</b></div>)}
-      </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 12 }}>
-        <div className="card"><h3>Incidencias por tipo</h3><BarList items={porTipo} /></div>
-        <div className="card"><h3>Comparativo anual por mes</h3>
-          {f.comparativo
-            ? <><MonthlyCompare data={meses} /><small style={{ color: 'var(--muted)' }}>Azul 2025 (30 jun 2025 – 29 jun 2026) · dorado 2026 (30 jun 2026 – 29 jun 2027)</small></>
-            : <div className="empty">Comparativo desactivado. Actívalo con el filtro «Comparativo anual».</div>}
-        </div>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(340px,1fr))', gap: 12, marginTop: 12, alignItems: 'start' }}>
+      <div className="dash-map-grid">
         <div className="card"><h3>Mapa de calor geográfico</h3>
-          <GeoBubbles puntos={puntosGeo} /></div>
+          <MapaCalor puntos={puntos} /></div>
         <div className="card"><h3>Incidencias críticas por corredor</h3>
           <BarList items={corredores} tono="red" /></div>
       </div>
 
-      <div className="card" style={{ marginTop: 12 }}>
-        <h3>Día de la semana por bloque horario</h3>
-        <WeekHourHeat datos={rows.map((i) => ({ fecha: i.fecha, hora: i.hora }))} />
-      </div>
-
-      <div className="card" style={{ marginTop: 12 }}>
-        <h3>10 operadores con más incidencias</h3>
-        <BarList items={top} tono="gold" />
+      <div className="dash-two" style={{ marginTop: 12 }}>
+        <div className="card"><h3>Día de la semana por bloque horario</h3>
+          <WeekHourHeat datos={rows.map((i) => ({ fecha: i.fecha, hora: i.hora }))} /></div>
+        <div className="card"><h3>10 operadores con más incidencias</h3>
+          <BarList items={top} tono="gold" /></div>
       </div>
     </>
   );

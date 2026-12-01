@@ -12,12 +12,14 @@ export default function DashboardFilters({
   value,
   onChange,
   regiones = ['Todas', 'Centro', 'Bajío', 'Norte', 'Pacífico', 'Sur'],
-  ocultarRegion = false
+  ocultarRegion = false,
+  ocultarComparativo = false
 }: {
   value: FiltrosDash;
   onChange: (v: FiltrosDash) => void;
   regiones?: string[];
   ocultarRegion?: boolean;
+  ocultarComparativo?: boolean;
 }) {
   return (
     <div style={{ display: 'flex', gap: 10, marginBottom: 14, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -36,10 +38,12 @@ export default function DashboardFilters({
           </select>
         </label>
       )}
-      <span className={'chip' + (value.comparativo ? ' on' : '')}
-        style={{ cursor: 'pointer' }} onClick={() => onChange({ ...value, comparativo: !value.comparativo })}>
-        Comparativo anual
-      </span>
+      {!ocultarComparativo && (
+        <span className={'chip' + (value.comparativo ? ' on' : '')}
+          style={{ cursor: 'pointer' }} onClick={() => onChange({ ...value, comparativo: !value.comparativo })}>
+          Comparativo anual
+        </span>
+      )}
     </div>
   );
 }

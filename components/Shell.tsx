@@ -260,7 +260,7 @@ export default function Shell({ initialView = 'bitacoras' }: { initialView?: str
               <div className="vlabel" id="vlabel">{v.l}</div>
             </div>
 
-            <div className="content">
+            <div className={'content' + (view.startsWith('d-') ? ' dash-upper' : '')}>
               <div className="topbar">
                 <button className="menu-btn" id="menuBtn" aria-label="Abrir menú" onClick={() => setMobileOpen(true)}>
                   <Icon name="i-menu" />
