@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import DashboardFilters, { type FiltrosDash } from './DashboardFilters';
-import { BarList, GeoBubbles, PieChart, WeekHourHeat } from './charts';
+import { BarList, GeoBubbles, MonthlyCompare, PieChart, WeekHourHeat } from './charts';
 import MapaCalor, { type PuntoMapa } from './MapaCalor';
 import { coordDeUbicacion } from '@/lib/geo';
 import { dataService, ESTADOS_CAMARA, SEMANAS_CAMARA } from '@/lib/dataService';
@@ -15,6 +15,12 @@ function enPeriodo(fecha: string, periodo: FiltrosDash['periodo']) {
 
 const PALABRAS_CRITICAS = ['robo', 'volcadura', 'percance'];
 const OPERADORES_IGNORADOS = new Set(['', '-', '—', 'nd', 'n/d', 'n/a', 'estacionado', 'sin operador', 'sin dato']);
+
+// Etiquetas exactas que se muestran en Dashboard · Incidencias.
+const TIPOS_INCIDENCIA = [
+  'Percance', 'Robo consumado', 'Robo parcial', 'Robo Frustrado',
+  'Cristalazo', 'Volcadura', 'Vandalismo'
+];
 
 // Tipos que se muestran en Dashboard · Incidencias (coincidencia exacta, sin acentos).
 const TIPOS_VISIBLES = new Set([
@@ -38,9 +44,13 @@ function normalizaTipo(tipo: string) {
   return t === 'robo' ? 'robo parcial' : t;
 }
 
+function tipoCanonico(tipo: string) {
+  const t = normalizaTipo(tipo);
+  return TIPOS_INCIDENCIA.find((x) => normalizaTipo(x) === t) || (tipo || '').trim() || 'Incidencia';
+}
+
 function tipoParaMostrar(tipo: string) {
-  const t = (tipo || '').trim();
-  return t.toLowerCase() === 'robo' ? 'Robo parcial' : t || 'Incidencia';
+  return tipoCanonico(tipo);
 }
 
 function tipoVisible(tipo: string) {
@@ -58,7 +68,7 @@ function operadorValido(nombre: string) {
 
 export function DashboardIncidencias() {
   const [datos, setDatos] = useState<Incidencia[]>([]);
-  const [f, setF] = useState<FiltrosDash>({ periodo: '365', region: 'Todas', comparativo: false });
+  const [f, setF] = useState<FiltrosDash>({ periodo: '365', region: 'Todas', comparativo: true });
 
   useEffect(() => {
     let vivo = true;
@@ -73,7 +83,37 @@ export function DashboardIncidencias() {
   );
   const rows = useMemo(() => base.filter((i) => enPeriodo(i.fecha, f.periodo)), [base, f.periodo]);
 
+  const abiertas = rows.filter((i) => i.estatus === 'abierta').length;
   const criticas = rows.filter((i) => esCritica(i.tipo)).length;
+
+  // Tarjeta "Incidencias por tipo": mismas 7 etiquetas, con "Robo" dentro de "Robo parcial".
+  const porTipo = TIPOS_INCIDENCIA.map((label) => ({
+    label,
+    value: rows.filter((i) => tipoCanonico(i.tipo) === label).length
+  }));
+
+  // Comparativo anual: 2025 = 30 jun 2025–29 jun 2026; 2026 = 30 jun 2026–29 jun 2027.
+  const meses = useMemo(() => {
+    const inicioA = Date.UTC(2025, 5, 30);
+    const finA = Date.UTC(2026, 5, 30);
+    const inicioB = Date.UTC(2026, 5, 30);
+    const finB = Date.UTC(2027, 5, 30);
+    const enRango = (fecha: string, desde: number, hasta: number) => {
+      const t = new Date(fecha).getTime();
+      return t >= desde && t < hasta;
+    };
+    return Array.from({ length: 12 }, (_, k) => {
+      const inicioMesA = Date.UTC(2025, 6 + k, 1);
+      const finMesA = Date.UTC(2025, 7 + k, 1);
+      const inicioMesB = Date.UTC(2026, 6 + k, 1);
+      const finMesB = Date.UTC(2026, 7 + k, 1);
+      return {
+        mes: new Date(inicioMesA).toLocaleString('es-MX', { month: 'short', timeZone: 'UTC' }),
+        a: datos.filter((i) => enRango(i.fecha, inicioMesA, finMesA) && enRango(i.fecha, inicioA, finA)).length,
+        b: datos.filter((i) => enRango(i.fecha, inicioMesB, finMesB) && enRango(i.fecha, inicioB, finB)).length
+      };
+    });
+  }, [datos]);
 
   const corredores = useMemo(() => {
     const m = new Map<string, number>();
@@ -130,13 +170,23 @@ export function DashboardIncidencias() {
 
   return (
     <>
-      <DashboardFilters value={f} onChange={setF} ocultarComparativo />
+      <DashboardFilters value={f} onChange={setF} />
       <div className="kpis">
         <div className="kpi"><small>Incidencias en periodo</small><b>{rows.length}</b></div>
+        <div className="kpi warn"><small>Abiertas</small><b>{abiertas}</b></div>
         <div className="kpi danger"><small>Críticas</small><b>{criticas}</b></div>
       </div>
 
-      <div className="dash-map-grid">
+      <div className="dash-two">
+        <div className="card"><h3>Incidencias por tipo</h3><BarList items={porTipo} /></div>
+        <div className="card"><h3>Comparativo anual por mes</h3>
+          {f.comparativo
+            ? <><MonthlyCompare data={meses} /><small style={{ color: 'var(--muted)' }}>Azul 2025 · dorado 2026</small></>
+            : <div className="empty">Comparativo desactivado. Actívalo con el filtro «Comparativo anual».</div>}
+        </div>
+      </div>
+
+      <div className="dash-map-grid" style={{ marginTop: 12 }}>
         <div className="card"><h3>Mapa de calor geográfico</h3>
           <MapaCalor puntos={puntos} /></div>
         <div className="card"><h3>Incidencias críticas por corredor</h3>
