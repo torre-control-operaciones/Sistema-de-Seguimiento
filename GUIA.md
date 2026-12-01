@@ -323,3 +323,18 @@ select
 ```
 
 Luego recarga la app. Si la pantalla sigue mostrando cifras viejas, cierra sesión y vuelve a entrar para renovar el token de Supabase.
+
+---
+
+## 11. Mapa de calor geográfico (Dashboard · Incidencias)
+
+El mapa usa **Leaflet 1.9.4 + leaflet.heat 1.0.0 empaquetados localmente** con `npm`, no un CDN. La app solo pide al navegador los mosaicos públicos de **Esri** (`World_Street_Map`), por lo que necesitas conexión a internet para ver el fondo; los marcadores, el calor y los popups funcionan con la data de Supabase.
+
+- Coordenadas: usa `COORDENADAS` cuando es un par `lat, lng` válido dentro de México; si no, estima la posición desde `UBICACION` con el diccionario de `lib/geo.ts` y el popup indica “coord. estimada”.
+- Los IDs numéricos que había en `COORDENADAS` se ignoran: no se dibujan puntos falsos.
+- El popup muestra tipo, ubicación, fecha, hora y operador; todos los textos del dashboard se ven en MAYÚSCULAS por CSS.
+- El tipo `Robo` que aparece en el CSV real se cuenta y se muestra como `Robo parcial`; las demás etiquetas se respetan tal cual.
+- El degradado del calor va de azul a rojo y los puntos se agrupan con `radius: 25`, `blur: 18`, `maxZoom: 14` y `max: 5`, igual que el mapa de referencia.
+- Si el fondo no carga, revisa que la CSP de `app/layout.tsx` siga incluyendo `https://server.arcgisonline.com` en `img-src`.
+
+Para publicar esta versión, sube a GitHub los archivos modificados: `components/MapaCalor.tsx`, `components/Dashboards.tsx`, `components/DashboardFilters.tsx`, `components/Shell.tsx`, `app/globals.css`, `app/layout.tsx`, `package.json` y `package-lock.json`. Después espera a que el workflow de Pages termine en verde y abre la URL final con **Ctrl+F5**.
