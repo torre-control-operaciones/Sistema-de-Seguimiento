@@ -147,8 +147,8 @@ async function mutar<T>(accion: string, tabla: string, fn: () => Promise<T>): Pr
   return resultado;
 }
 
-/** Parser CSV propio: respeta comillas, comas internas y saltos de línea. */
-export function parsearCSV(texto: string): Fila[] {
+/** Divide un CSV en filas crudas. Detecta coma, punto y coma o tabulador y respeta comillas. */
+export function leerFilasCSV(texto: string): string[][] {
   const limpio = texto.replace(/^\uFEFF/, '');
   const filas: string[][] = [];
   let fila: string[] = [];
@@ -190,8 +190,12 @@ export function parsearCSV(texto: string): Fila[] {
     }
   }
   if (campo.length > 0 || fila.length > 0) { fila.push(campo); filas.push(fila); }
+  return filas;
+}
 
-  const [cabecera, ...resto] = filas;
+/** Parser CSV propio: respeta comillas, comas internas y saltos de línea. */
+export function parsearCSV(texto: string): Fila[] {
+  const [cabecera, ...resto] = leerFilasCSV(texto);
   if (!cabecera) return [];
   const norm = (h: string) => h.trim().toLowerCase().replace(/\s+/g, '_');
   return resto
