@@ -55,6 +55,7 @@ export interface DataService {
   crearIncidencia(datos: DatosNuevaIncidencia): Promise<Incidencia>;
   guardarSeguimiento(s: NuevoSeguimiento): Promise<Seguimiento>;
   cerrarIncidencia(id: string, causa: string, accion: string, validacion: string): Promise<void>;
+  actualizarSiniestroIncidencia(id: string, datos: { no_siniestro?: string; ajustador?: string }): Promise<void>;
   guardarFotoUnidad(id: string, dataUrl: string): Promise<void>;
   exportarTablas(): Promise<TablaCSV[]>;
   importarCSV(tabla: TablaImportable, texto: string): Promise<ResultadoImportacion>;
@@ -427,6 +428,12 @@ class DemoDataService implements DataService {
     inc.validacion_supervisor = validacion;
     inc.estatus = 'cerrada';
   }
+  async actualizarSiniestroIncidencia(id: string, datos: { no_siniestro?: string; ajustador?: string }) {
+    const inc = demoIncidencias.find((x) => x.id === id);
+    if (!inc) return;
+    if (datos.no_siniestro !== undefined) inc.no_siniestro = datos.no_siniestro;
+    if (datos.ajustador !== undefined) inc.ajustador = datos.ajustador;
+  }
   async guardarFotoUnidad(id: string, dataUrl: string) {
     const u = demoUnidades.find((x) => x.id_eco === id);
     if (u) u.foto = dataUrl;
@@ -710,6 +717,17 @@ class SupabaseDataService implements DataService {
       .eq('id', id);
     if (error) throw error;
   }
+  async actualizarSiniestroIncidencia(id: string, datos: { no_siniestro?: string; ajustador?: string }) {
+    const { data: authData } = await this.sb().auth.getUser();
+    const payload: Record<string, unknown> = {
+      actualizado_en: new Date().toISOString(),
+      actualizado_por: authData.user?.id || null
+    };
+    if (datos.no_siniestro !== undefined) payload.no_siniestro = datos.no_siniestro;
+    if (datos.ajustador !== undefined) payload.ajustador = datos.ajustador;
+    const { error } = await this.sb().from('incidencias').update(payload).eq('id', id);
+    if (error) throw error;
+  }
   async guardarFotoUnidad(id: string, dataUrl: string) {
     const sb = this.sb();
     const blob = await (await fetch(dataUrl)).blob();
@@ -773,6 +791,7 @@ export const dataService: DataService = {
   crearIncidencia: (datos) => mutar('Nueva incidencia', 'incidencias', () => impl.crearIncidencia(datos)),
   guardarSeguimiento: (s) => medir('Guardar seguimiento', () => impl.guardarSeguimiento(s)),
   cerrarIncidencia: (id, causa, accion, validacion) => medir('Cerrar incidencia', () => impl.cerrarIncidencia(id, causa, accion, validacion)),
+  actualizarSiniestroIncidencia: (id, datos) => mutar('Actualizar siniestro', 'incidencias', () => impl.actualizarSiniestroIncidencia(id, datos)),
   guardarFotoUnidad: (id, dataUrl) => medir('Guardar foto', () => impl.guardarFotoUnidad(id, dataUrl)),
   exportarTablas: (...a) => medir('Respaldo', () => impl.exportarTablas(...a)),
   importarCSV: (tabla, texto) => medir('Importar CSV', () => impl.importarCSV(tabla, texto)),
