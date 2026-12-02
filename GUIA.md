@@ -343,8 +343,21 @@ El mapa usa **Leaflet 1.9.4 + leaflet.heat 1.0.0 empaquetados localmente** con `
 
 ## 12. Captura desde Bitácoras
 
-- Bitácoras ya no muestra los botones de periodos ni **Solo con abiertas**. El botón **Nuevo operador** abre un modal donde se capturan **Nombre del operador** y **Numero de empleado**; el numero se guarda en `operadores.id`.
-- Si **Nuevo operador** responde con un error de permisos, ejecuta una vez `supabase/pasos/paso_37_permiso_operadores.sql`. Recrea las políticas de alta/edición de `operadores` para cualquier usuario activo, sin importar si es Gerencia o Coordinación.
+- Bitácoras ya no muestra los botones de periodos ni **Solo con abiertas**. El botón **Nuevo operador** despliega dos opciones: **Crear** y **Subir CSV**.
+- **Crear** abre el modal donde se capturan **Nombre del operador** y **Numero de empleado**; el número se guarda en `operadores.id`.
+- **Subir CSV** adjunta un archivo `.csv` (o `.txt` separado por comas, punto y coma o tabulador) con las columnas **`OPERADOR`** y **`NO. EMPLEADO`**. La primera fila debe contener los encabezados. Ejemplo:
+
+  ```csv
+  OPERADOR,NO. EMPLEADO
+  JUAN PEREZ,0412
+  MARIA LOPEZ,0875
+  ```
+
+  - Se agregan solo los operadores cuyo número de empleado **no exista** en el sistema.
+  - Si el número ya existe en la tabla o se repite dentro del archivo, el registro se omite y no se duplica.
+  - Las filas sin `OPERADOR` o sin `NO. EMPLEADO` se ignoran y se reportan en el resumen.
+  - Al terminar, la tabla se recarga sola y el aviso indica cuántos se agregaron, cuántos se omitieron y cuántas filas fueron inválidas.
+- Si **Nuevo operador** responde con un error de permisos, ejecuta una vez `supabase/pasos/paso_37_permiso_operadores.sql`. Recrea las políticas de alta/edición de `operadores` para cualquier usuario activo, sin importar si es Gerencia o Coordinación. El permiso también aplica a la carga masiva por CSV.
 - Si falla **Nueva incidencia**, ejecuta `supabase/pasos/paso_38_permiso_incidencias.sql`. Hace lo mismo con `incidencias` y `seguimientos`, e incluye el permiso para cerrar incidencias.
 - Cada fila de operador tiene un icono de incidencia. Al dar clic se abre el modal de captura con fecha/hora (botón **Ahora** para tomar la hora actual del equipo), concepto, unidades `T` con su estatus, remolques `R`, ubicación, coordenadas, tipo de contacto, ¿Contestó?, quien detecta y comentarios.
 - **No. de Siniestro** y **Ajustador** se habilitan solo para `Percance`, `Volcadura`, `Cristalazo` y `Vandalismo`; ambos son opcionales.
