@@ -343,7 +343,7 @@ El mapa usa **Leaflet 1.9.4 + leaflet.heat 1.0.0 empaquetados localmente** con `
 
 ## 12. Captura desde Bitácoras
 
-- Bitácoras ya no muestra los botones de periodos ni **Solo con abiertas**. El botón **Nuevo operador** despliega dos opciones: **Crear** y **Subir CSV**.
+- Bitácoras ya no muestra los botones de periodos ni **Solo con abiertas**. El botón **Nuevo operador** despliega tres opciones: **Crear**, **Subir CSV** y **Vincular incidencias**.
 - **Crear** abre el modal donde se capturan **Nombre del operador** y **Numero de empleado**; el número se guarda en `operadores.id`.
 - **Subir CSV** adjunta un archivo `.csv` (o `.txt` separado por comas, punto y coma o tabulador) con las columnas **`OPERADOR`** y **`NO. EMPLEADO`**. La primera fila debe contener los encabezados. Ejemplo:
 
@@ -358,11 +358,13 @@ El mapa usa **Leaflet 1.9.4 + leaflet.heat 1.0.0 empaquetados localmente** con `
   - Las filas sin `OPERADOR` o sin `NO. EMPLEADO` se ignoran y se reportan en el resumen.
   - Acepta nombres con comas aunque el CSV no use comillas, por ejemplo `PEREZ, JUAN,0412`. El número de empleado se detecta por su valor y los demás campos se unen como nombre.
   - Si el nombre viene como **`APELLIDOS, NOMBRE`** se guarda como **`NOMBRE APELLIDOS`** (`PEREZ, JUAN` → `JUAN PEREZ`). Si viene como `NOMBRE APELLIDOS` se conserva; cuando detecta un nombre propio después de los apellidos, lo reordena.
-  - Al terminar, la tabla se recarga sola y aparece un panel con filas leídas, agregados, omitidos, inválidas y errores, además del detalle de la primera fila que no se pudo leer.
+  - Al terminar, la tabla se recarga sola y aparece un panel con filas leídas, agregados, omitidos, inválidas, errores y **vinculadas**, además del detalle de la primera fila que no se pudo leer.
+  - **Vinculación automática:** al terminar la carga, el sistema busca las incidencias que no tienen `id_operador` y las enlaza con el operador que coincida por **número de empleado** (`no_empleado` o `id_operador`) o por **nombre**. La comparación de nombres ignora acentos, mayúsculas y el orden (`PEREZ JUAN` = `JUAN PEREZ`). Si dos operadores tienen el mismo nombre, no se enlaza para evitar errores.
+  - **Vinculación manual:** si quedan incidencias sin enlazar, aparece un aviso con el botón **Vincular ahora**. También se puede ejecutar desde **Nuevo operador → Vincular incidencias**. La Ficha 360 muestra las incidencias aunque todavía no estén guardadas en `id_operador`, porque también las identifica por número de empleado y nombre.
 - Si **Nuevo operador** responde con un error de permisos, ejecuta una vez `supabase/pasos/paso_37_permiso_operadores.sql`. Recrea las políticas de alta/edición de `operadores` para cualquier usuario activo, sin importar si es Gerencia o Coordinación. El permiso también aplica a la carga masiva por CSV.
-- Si falla **Nueva incidencia**, ejecuta `supabase/pasos/paso_38_permiso_incidencias.sql`. Hace lo mismo con `incidencias` y `seguimientos`, e incluye el permiso para cerrar incidencias.
+- Si falla **Nueva incidencia** o la **vinculación** responde con error de permisos, ejecuta `supabase/pasos/paso_38_permiso_incidencias.sql`. Hace lo mismo con `incidencias` y `seguimientos`, e incluye el permiso para cerrar incidencias y enlazarlas con su operador.
 - Cada fila de operador tiene un icono de incidencia. Al dar clic se abre el modal de captura con fecha/hora (botón **Ahora** para tomar la hora actual del equipo), concepto, unidades `T` con su estatus, remolques `R`, ubicación, coordenadas, tipo de contacto, ¿Contestó?, quien detecta y comentarios.
 - **No. de Siniestro** y **Ajustador** se habilitan solo para `Percance`, `Volcadura`, `Cristalazo` y `Vandalismo`; ambos son opcionales.
 - Al guardar, la incidencia se inserta en `public.incidencias` con `estatus = 'abierta'` y se emite el evento `sp-datos-cambiados`. Los dashboards se recargan solos; en Dashboard · Incidencias aparece cuando el tipo y la fecha caen dentro de los filtros activos.
 
-Para publicar esta versión, sube a GitHub los archivos modificados: `components/MapaCalor.tsx`, `components/Dashboards.tsx`, `components/FiltrosIncidencias.tsx`, `components/BitacorasView.tsx`, `components/Icons.tsx`, `components/DashboardFilters.tsx`, `components/Shell.tsx`, `app/globals.css`, `app/layout.tsx`, `lib/dataService.ts`, `package.json`, `package-lock.json` y `GUIA.md`. Después espera a que el workflow de Pages termine en verde y abre la URL final con **Ctrl+F5**.
+Para publicar esta versión, sube a GitHub los archivos modificados: `components/MapaCalor.tsx`, `components/Dashboards.tsx`, `components/FiltrosIncidencias.tsx`, `components/BitacorasView.tsx`, `components/Ficha360View.tsx`, `components/Icons.tsx`, `components/DashboardFilters.tsx`, `components/Shell.tsx`, `app/globals.css`, `app/layout.tsx`, `lib/dataService.ts`, `lib/vinculacion.ts`, `package.json`, `package-lock.json` y `GUIA.md`. Después espera a que el workflow de Pages termine en verde y abre la URL final con **Ctrl+F5**.
