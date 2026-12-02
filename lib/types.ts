@@ -72,6 +72,7 @@ export interface Incidencia {
   ajustador?: string;
   responsabilidad?: string;
   genera_costo?: string;
+  creado_por?: string;
 }
 
 export interface Seguimiento {
