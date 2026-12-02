@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Icon } from './Icons';
-import { DATOS_CAMBIADOS, dataService } from '@/lib/dataService';
+import { DATOS_CAMBIADOS, dataService, parsearCSV } from '@/lib/dataService';
 import { coordDeUbicacion } from '@/lib/geo';
 import type { Operador, Semaforo, Unidad } from '@/lib/types';
 
@@ -99,6 +99,20 @@ function coordenadasDe(coordenadas: string, ubicacion: string): [number, number]
   return coordDeUbicacion(ubicacion) || [0, 0];
 }
 
+function normalizarEncabezado(valor: string) {
+  return valor
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+function claveOperador(valor: string) {
+  const v = (valor || '').trim().toLowerCase();
+  return /^\d+$/.test(v) ? v.replace(/^0+(?=\d)/, '') : v;
+}
+
 function mensajeError(e: unknown) {
   if (e instanceof Error) return e.message;
   if (e && typeof e === 'object') {
@@ -127,6 +141,10 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
   const [incForm, setIncForm] = useState<IncidenciaForm>(inicialIncidencia);
   const [aviso, setAviso] = useState('');
   const avisoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [menuOperador, setMenuOperador] = useState(false);
+  const [subiendo, setSubiendo] = useState(false);
+  const archivoOperadores = useRef<HTMLInputElement | null>(null);
+  const menuOperadorRef = useRef<HTMLDivElement | null>(null);
 
   const cargar = useCallback(async (vivo: () => boolean = () => true) => {
     const [ops, uns] = await Promise.all([dataService.getOperadores(), dataService.getUnidades()]);
@@ -147,10 +165,21 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
     };
   }, [cargar]);
 
-  function avisar(mensaje: string) {
+  useEffect(() => {
+    if (!menuOperador) return;
+    function fuera(e: MouseEvent) {
+      if (menuOperadorRef.current && !menuOperadorRef.current.contains(e.target as Node)) {
+        setMenuOperador(false);
+      }
+    }
+    document.addEventListener('mousedown', fuera);
+    return () => document.removeEventListener('mousedown', fuera);
+  }, [menuOperador]);
+
+  function avisar(mensaje: string, ms = 2800) {
     setAviso(mensaje);
     if (avisoTimer.current) clearTimeout(avisoTimer.current);
-    avisoTimer.current = setTimeout(() => setAviso(''), 2800);
+    avisoTimer.current = setTimeout(() => setAviso(''), ms);
   }
 
   const filtradas = useMemo(() => {
@@ -206,7 +235,7 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
       setOpForm((f) => ({ ...f, error: 'Captura el nombre del operador y el numero de empleado.' }));
       return;
     }
-    if (rows.some((r) => r.id.trim().toLowerCase() === numero.toLowerCase())) {
+    if (rows.some((r) => claveOperador(r.id) === claveOperador(numero))) {
       setOpForm((f) => ({ ...f, error: 'Ese numero de empleado ya está registrado.' }));
       return;
     }
@@ -218,6 +247,75 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
       avisar('Operador guardado correctamente.');
     } catch (err) {
       setOpForm((f) => ({ ...f, error: mensajeError(err), guardando: false }));
+    }
+  }
+
+  async function importarOperadores(e: ChangeEvent<HTMLInputElement>) {
+    const archivo = e.target.files?.[0];
+    e.target.value = '';
+    if (!archivo) return;
+    if (subiendo) return;
+    setSubiendo(true);
+    try {
+      const texto = await archivo.text();
+      const filas = parsearCSV(texto);
+      if (filas.length === 0) {
+        avisar('El archivo CSV no contiene filas para importar.');
+        return;
+      }
+
+      const existentes = new Set(rows.map((r) => claveOperador(r.id)));
+      const vistos = new Set<string>();
+      let agregados = 0;
+      let omitidos = 0;
+      let invalidos = 0;
+      let errores = 0;
+      let primerError = '';
+
+      for (const fila of filas) {
+        const norm: Record<string, string> = {};
+        Object.entries(fila).forEach(([k, v]) => {
+          norm[normalizarEncabezado(k)] = String(v ?? '').trim();
+        });
+
+        const claveEmpleado = norm['no_empleado'] !== undefined
+          ? 'no_empleado'
+          : Object.keys(norm).find((k) => k.includes('empleado') && !k.includes('operador')) || '';
+        const nombre = (norm['operador'] || norm['nombre_operador'] || '').trim();
+        const numero = (claveEmpleado ? norm[claveEmpleado] : '').trim();
+
+        if (!nombre || !numero) {
+          invalidos += 1;
+          continue;
+        }
+
+        const clave = claveOperador(numero);
+        if (existentes.has(clave) || vistos.has(clave)) {
+          omitidos += 1;
+          continue;
+        }
+        vistos.add(clave);
+
+        try {
+          await dataService.crearOperador({ id: numero, nombre: nombre.toUpperCase() });
+          existentes.add(clave);
+          agregados += 1;
+        } catch (err) {
+          errores += 1;
+          if (!primerError) primerError = mensajeError(err);
+        }
+      }
+
+      await cargar();
+      const partes = [`${agregados} agregado(s)`];
+      if (omitidos) partes.push(`${omitidos} omitido(s) por ya existir`);
+      if (invalidos) partes.push(`${invalidos} fila(s) sin OPERADOR o NO. EMPLEADO`);
+      if (errores) partes.push(`${errores} con error al guardar${primerError ? `: ${primerError}` : ''}`);
+      avisar(`Importación CSV: ${partes.join(' · ')}.`, 7000);
+    } catch (err) {
+      avisar(mensajeError(err));
+    } finally {
+      setSubiendo(false);
     }
   }
 
@@ -299,9 +397,30 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
             <option value="nombre">Nombre</option>
           </select>
         </label>
-        <button className="btn primary" onClick={abrirOperador}>
-          <Icon name="i-plus" />Nuevo operador
-        </button>
+        <div ref={menuOperadorRef} style={{ position: 'relative' }}>
+          <button type="button" className="btn primary" onClick={() => setMenuOperador((v) => !v)} disabled={subiendo}>
+            <Icon name="i-plus" />{subiendo ? 'Subiendo CSV…' : 'Nuevo operador'}
+          </button>
+          {menuOperador && (
+            <div role="menu" style={{
+              position: 'absolute', right: 0, top: 'calc(100% + 6px)', zIndex: 40,
+              background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 12,
+              boxShadow: '0 12px 30px rgba(0,0,0,.18)', minWidth: 200, padding: 6,
+              display: 'grid', gap: 4
+            }}>
+              <button type="button" className="btn ghost" style={{ justifyContent: 'flex-start' }}
+                onClick={() => { setMenuOperador(false); abrirOperador(); }}>
+                Crear
+              </button>
+              <button type="button" className="btn ghost" style={{ justifyContent: 'flex-start' }}
+                onClick={() => { setMenuOperador(false); archivoOperadores.current?.click(); }}>
+                Subir CSV
+              </button>
+            </div>
+          )}
+          <input ref={archivoOperadores} type="file" accept=".csv,text/csv"
+            style={{ display: 'none' }} onChange={importarOperadores} />
+        </div>
       </div>
 
       <div className="tbl-wrap">
