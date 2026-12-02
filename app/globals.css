@@ -193,6 +193,36 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .empty{border:1.5px dashed #C9D1EA;border-radius:var(--r-lg);padding:32px;text-align:center;color:var(--muted)}
 .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:12px 20px;border-radius:14px;font-size:13px;box-shadow:0 12px 30px rgba(0,0,0,.35);z-index:50}
 
+/* ===== 6.0 TARJETAS DE BITÁCORAS ===== */
+.bitacoras-grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+.operator-card{display:flex;flex-direction:column;gap:14px;background:var(--panel);border:1px solid var(--line);
+  border-radius:var(--r-lg);padding:16px 18px;box-shadow:0 6px 18px rgba(8,14,50,.05)}
+.operator-card__header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.operator-card__identity{display:flex;align-items:center;gap:12px;min-width:0}
+.operator-card__avatar{width:46px;height:46px;flex-shrink:0;border-radius:14px;display:flex;align-items:center;
+  justify-content:center;background:#E3ECFF;color:var(--accent-2);font-weight:700;font-size:15px;letter-spacing:.02em}
+.operator-card__title-group{min-width:0}
+.operator-card__name{font-size:15px;font-weight:700;color:var(--navy);line-height:1.25;
+  overflow:hidden;text-overflow:ellipsis}
+.operator-card__subtitle{font-size:12px;color:var(--muted);margin-top:2px;
+  overflow:hidden;text-overflow:ellipsis}
+.operator-card__badge{flex-shrink:0;display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;
+  font-size:11px;font-weight:700;white-space:nowrap}
+.operator-card__badge.is-rojo{background:var(--red-bg);color:#B72E2D}
+.operator-card__badge.is-amarillo{background:var(--amber-bg);color:#9A5F0B}
+.operator-card__badge.is-verde{background:var(--ok-bg);color:#46700F}
+.operator-card__metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.operator-card__metric-item{background:var(--soft);border-radius:var(--r-md);padding:10px 12px}
+.operator-card__metric-value{display:block;font-size:22px;font-weight:700;line-height:1.1;color:var(--navy)}
+.operator-card__metric-label{display:block;font-size:11px;color:var(--muted);margin-top:3px}
+.operator-card__contact{display:grid;gap:4px;font-size:12px;color:var(--muted);flex:1}
+.operator-card__contact-line{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.operator-card__actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.operator-card__actions .btn{height:38px;justify-content:center;padding:0 12px}
+@media (max-width:480px){
+  .bitacoras-grid{grid-template-columns:1fr}
+}
+
 /* ===== 6.0 MODALES DE BITÁCORAS ===== */
 .row-alert{width:30px;height:30px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;
   background:var(--red-bg);color:#B72E2D;transition:background .15s,transform .15s}
