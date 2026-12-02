@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Icon } from './Icons';
-import { DATOS_CAMBIADOS, dataService, parsearCSV } from '@/lib/dataService';
+import { DATOS_CAMBIADOS, dataService, leerFilasCSV } from '@/lib/dataService';
 import { coordDeUbicacion } from '@/lib/geo';
 import type { Operador, Semaforo, Unidad } from '@/lib/types';
 
@@ -26,6 +26,16 @@ type IncidenciaForm = {
   comentarios: string;
   error: string;
   guardando: boolean;
+};
+
+type ResultadoImportacion = {
+  archivo: string;
+  leidas: number;
+  agregados: number;
+  omitidos: number;
+  invalidas: number;
+  errores: number;
+  detalle: string;
 };
 
 const CONCEPTOS = [
@@ -113,6 +123,99 @@ function claveOperador(valor: string) {
   return /^\d+$/.test(v) ? v.replace(/^0+(?=\d)/, '') : v;
 }
 
+const NOMBRES_COMUNES = new Set(
+  (
+    'JOSE JUAN LUIS CARLOS JORGE FRANCISCO MIGUEL ANTONIO PEDRO MANUEL JESUS JAVIER ' +
+    'ALEJANDRO ROBERTO FERNANDO RAUL RICARDO ARTURO EDUARDO ENRIQUE GERARDO ALBERTO ' +
+    'ARMANDO DANIEL DAVID MARIO SERGIO MARTIN OSCAR HECTOR RUBEN FELIPE ALFREDO GABRIEL ' +
+    'VICTOR MARCO ANDRES ADRIAN IVAN OMAR JULIO CESAR SALVADOR ERNESTO ALFONSO RAMIRO ' +
+    'GUSTAVO IGNACIO MAURICIO RODRIGO EMILIO LEONARDO TOMAS AGUSTIN HUGO ISAAC JOAQUIN ' +
+    'JULIAN LORENZO MARCOS NOE PABLO RENE ROGELIO ULISES ABEL ADOLFO BENJAMIN BERNARDO ' +
+    'CRISTIAN DIEGO ELIAS EMMANUEL ESTEBAN EUSEBIO FEDERICO GENARO GILBERTO GONZALO ' +
+    'GUILLERMO HERIBERTO HUMBERTO ISRAEL JAIME JONATHAN JOSUE LAZARO LEOPOLDO LUCAS ' +
+    'MATEO MOISES NICOLAS OCTAVIO ORLANDO PATRICIO RAFAEL RAMON RIGOBERTO RODOLFO ' +
+    'ROLANDO RUFINO SAMUEL SANTIAGO SAUL SEBASTIAN SIMON TOBIAS URIEL VALENTIN VICENTE ' +
+    'WENCESLAO YAHIR ZACARIAS ANGEL ' +
+    'MARIA ANA GUADALUPE ROSA ELIZABETH CARMEN PATRICIA LILIA LAURA SANDRA MARTHA ' +
+    'VERONICA ALEJANDRA ADRIANA GABRIELA MONICA YOLANDA SONIA IRMA TERESA CECILIA ' +
+    'BEATRIZ CLAUDIA DIANA ELENA ESTHER EVA GLORIA GRACIELA ISABEL JAZMIN JOSEFINA ' +
+    'LETICIA LIDIA LUCIA MAGDALENA MARGARITA MARIBEL MARISOL MERCEDES MIREYA NORMA ' +
+    'OLGA RAQUEL REBECA ROCIO ROSARIO SILVIA SOCORRO SOLEDAD SUSANA VIRGINIA XIMENA ' +
+    'YESENIA ZULEMA'
+  ).split(' ')
+);
+
+function textoNormalizado(valor: string) {
+  return valor.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+}
+
+/**
+ * Deja el nombre como "NOMBRE(S) APELLIDO(S)".
+ * - "PEREZ, JUAN" se convierte en "JUAN PEREZ".
+ * - "PEREZ GARCIA, JUAN CARLOS" se convierte en "JUAN CARLOS PEREZ GARCIA".
+ * - Sin coma detecta nombres propios comunes; si vienen después de apellidos, los reordena.
+ */
+function limpiarNombreOperador(valor: string) {
+  const limpio = (valor || '').replace(/\s+/g, ' ').trim();
+  if (!limpio) return '';
+  const idxComa = limpio.indexOf(',');
+  if (idxComa > 0) {
+    const apellidos = limpio.slice(0, idxComa).replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+    const nombres = limpio.slice(idxComa + 1).replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+    if (apellidos && nombres) return textoNormalizado(`${nombres} ${apellidos}`);
+  }
+  const tokens = limpio.split(' ').filter(Boolean);
+  const idxNombre = tokens.findIndex((t) => NOMBRES_COMUNES.has(textoNormalizado(t)));
+  if (idxNombre > 0) {
+    const nombres = tokens.slice(idxNombre);
+    const apellidos = tokens.slice(0, idxNombre);
+    return textoNormalizado([...nombres, ...apellidos].join(' '));
+  }
+  return textoNormalizado(limpio);
+}
+
+function normalizarNumeroEmpleado(valor: string) {
+  let v = (valor || '').trim().replace(/^'+|'+$/g, '').replace(/\s+/g, '');
+  if (/^\d+\.0+$/.test(v)) v = v.replace(/\.0+$/, '');
+  if (/^\d+(?:\.\d+)?E\+\d+$/i.test(v)) {
+    const n = Number(v);
+    if (Number.isFinite(n)) v = String(Math.round(n));
+  }
+  return v;
+}
+
+function pareceNumeroEmpleado(valor: string) {
+  const v = normalizarNumeroEmpleado(valor);
+  return v.length > 0 && v.length <= 24 && /^[A-Za-z0-9_-]+$/.test(v) && /\d/.test(v);
+}
+
+function buscarIndiceColumna(cabecera: string[], exactas: string[], contiene: string[]) {
+  for (const e of exactas) {
+    const i = cabecera.indexOf(e);
+    if (i >= 0) return i;
+  }
+  return cabecera.findIndex((n) => n !== '' && contiene.some((c) => n.includes(c)));
+}
+
+async function leerTextoCSV(archivo: File) {
+  const buf = await archivo.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  if (bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4B) {
+    throw new Error('El archivo parece ser Excel (.xlsx). Guárdalo como CSV UTF-8 y vuelve a intentar.');
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) {
+    return new TextDecoder('utf-16le').decode(buf);
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) {
+    return new TextDecoder('utf-16be').decode(buf);
+  }
+  const utf8 = new TextDecoder('utf-8').decode(buf);
+  if (utf8.includes('\uFFFD')) {
+    try { return new TextDecoder('windows-1252').decode(buf); } catch { return utf8; }
+  }
+  return utf8;
+}
+
 function mensajeError(e: unknown) {
   if (e instanceof Error) return e.message;
   if (e && typeof e === 'object') {
@@ -143,6 +246,7 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
   const avisoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [menuOperador, setMenuOperador] = useState(false);
   const [subiendo, setSubiendo] = useState(false);
+  const [resultadoImport, setResultadoImport] = useState<ResultadoImportacion | null>(null);
   const archivoOperadores = useRef<HTMLInputElement | null>(null);
   const menuOperadorRef = useRef<HTMLDivElement | null>(null);
 
@@ -256,36 +360,78 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
     if (!archivo) return;
     if (subiendo) return;
     setSubiendo(true);
+    setResultadoImport(null);
     try {
-      const texto = await archivo.text();
-      const filas = parsearCSV(texto);
-      if (filas.length === 0) {
-        avisar('El archivo CSV no contiene filas para importar.');
+      const texto = await leerTextoCSV(archivo);
+      const filasCrudas = leerFilasCSV(texto)
+        .map((f) => f.map((c) => String(c ?? '').trim()))
+        .filter((f) => f.some((c) => c !== ''));
+
+      if (filasCrudas.length === 0) {
+        setResultadoImport({
+          archivo: archivo.name, leidas: 0, agregados: 0, omitidos: 0,
+          invalidas: 0, errores: 0, detalle: 'El archivo está vacío.'
+        });
+        avisar('El archivo CSV está vacío.', 5000);
         return;
       }
+
+      const idxCabecera = filasCrudas.findIndex((f) => {
+        const n = f.map(normalizarEncabezado);
+        return n.some((c) => c.includes('operador')) || n.some((c) => c.includes('empleado'));
+      });
+      const cabecera = idxCabecera >= 0 ? filasCrudas[idxCabecera] : ['OPERADOR', 'NO. EMPLEADO'];
+      const datos = idxCabecera >= 0 ? filasCrudas.slice(idxCabecera + 1) : filasCrudas;
+      const normCab = cabecera.map(normalizarEncabezado);
+
+      let iOperador = buscarIndiceColumna(normCab,
+        ['operador', 'nombre_operador', 'nombre_completo', 'nombre', 'conductor', 'operador_nombre'],
+        ['operador', 'conductor']);
+      let iEmpleado = buscarIndiceColumna(normCab,
+        ['no_empleado', 'numero_empleado', 'num_empleado', 'no_de_empleado', 'numero_de_empleado', 'id_empleado', 'empleado'],
+        ['empleado']);
+      if (iEmpleado < 0) iEmpleado = buscarIndiceColumna(normCab, ['numero', 'id'], ['identificador']);
+      if (iOperador < 0) iOperador = normCab.findIndex((_, i) => i !== iEmpleado);
+      if (iOperador < 0) iOperador = 0;
+      if (iEmpleado < 0) iEmpleado = iOperador === 0 ? 1 : 0;
 
       const existentes = new Set(rows.map((r) => claveOperador(r.id)));
       const vistos = new Set<string>();
       let agregados = 0;
       let omitidos = 0;
-      let invalidos = 0;
+      let invalidas = 0;
       let errores = 0;
       let primerError = '';
+      let ejemploInvalido = '';
 
-      for (const fila of filas) {
-        const norm: Record<string, string> = {};
-        Object.entries(fila).forEach(([k, v]) => {
-          norm[normalizarEncabezado(k)] = String(v ?? '').trim();
-        });
+      for (const fila of datos) {
+        const celdas = [...fila];
+        while (celdas.length > 0 && celdas[celdas.length - 1] === '') celdas.pop();
+        if (celdas.every((c) => c === '')) continue;
 
-        const claveEmpleado = norm['no_empleado'] !== undefined
-          ? 'no_empleado'
-          : Object.keys(norm).find((k) => k.includes('empleado') && !k.includes('operador')) || '';
-        const nombre = (norm['operador'] || norm['nombre_operador'] || '').trim();
-        const numero = (claveEmpleado ? norm[claveEmpleado] : '').trim();
+        const extra = Math.max(0, celdas.length - cabecera.length);
+        const celdasNombre = celdas.slice(iOperador, iOperador + 1 + extra).filter((c) => c !== '');
+        let nombreRaw = celdasNombre.join(', ');
+        const idxEmpleado = iEmpleado > iOperador ? iEmpleado + extra : iEmpleado;
+        let numeroRaw = celdas[idxEmpleado] || '';
+
+        if (!pareceNumeroEmpleado(numeroRaw)) {
+          const candidato = celdas.find((c) => pareceNumeroEmpleado(c));
+          if (candidato) numeroRaw = candidato;
+        }
+        if (!nombreRaw) {
+          nombreRaw = celdas.filter((c) => c !== numeroRaw).join(', ');
+        }
+        if (pareceNumeroEmpleado(nombreRaw) && !pareceNumeroEmpleado(numeroRaw)) {
+          [nombreRaw, numeroRaw] = [numeroRaw, nombreRaw];
+        }
+
+        const nombre = limpiarNombreOperador(nombreRaw);
+        const numero = normalizarNumeroEmpleado(numeroRaw);
 
         if (!nombre || !numero) {
-          invalidos += 1;
+          invalidas += 1;
+          if (!ejemploInvalido) ejemploInvalido = fila.filter(Boolean).join(' | ').slice(0, 120);
           continue;
         }
 
@@ -297,7 +443,7 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
         vistos.add(clave);
 
         try {
-          await dataService.crearOperador({ id: numero, nombre: nombre.toUpperCase() });
+          await dataService.crearOperador({ id: numero, nombre });
           existentes.add(clave);
           agregados += 1;
         } catch (err) {
@@ -307,13 +453,26 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
       }
 
       await cargar();
+      const detalle = errores && primerError
+        ? primerError
+        : invalidas && ejemploInvalido
+          ? `Ejemplo de fila no leída: ${ejemploInvalido}`
+          : '';
+      setResultadoImport({
+        archivo: archivo.name, leidas: datos.length, agregados, omitidos, invalidas, errores, detalle
+      });
       const partes = [`${agregados} agregado(s)`];
       if (omitidos) partes.push(`${omitidos} omitido(s) por ya existir`);
-      if (invalidos) partes.push(`${invalidos} fila(s) sin OPERADOR o NO. EMPLEADO`);
-      if (errores) partes.push(`${errores} con error al guardar${primerError ? `: ${primerError}` : ''}`);
-      avisar(`Importación CSV: ${partes.join(' · ')}.`, 7000);
+      if (invalidas) partes.push(`${invalidas} fila(s) sin OPERADOR o NO. EMPLEADO`);
+      if (errores) partes.push(`${errores} con error al guardar`);
+      avisar(`Importación CSV: ${partes.join(' · ')}.`, 8000);
     } catch (err) {
-      avisar(mensajeError(err));
+      const detalle = mensajeError(err);
+      setResultadoImport({
+        archivo: archivo.name, leidas: 0, agregados: 0, omitidos: 0,
+        invalidas: 0, errores: 1, detalle
+      });
+      avisar(detalle, 8000);
     } finally {
       setSubiendo(false);
     }
@@ -422,6 +581,23 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
             style={{ display: 'none' }} onChange={importarOperadores} />
         </div>
       </div>
+
+      {resultadoImport && (
+        <div className="card" style={{ marginBottom: 14, padding: 12, display: 'grid', gap: 6 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <b style={{ fontSize: 13 }}>Importación CSV · {resultadoImport.archivo}</b>
+            <button type="button" className="btn ghost" onClick={() => setResultadoImport(null)}>Cerrar</button>
+          </div>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>
+            <span>Filas leídas: <b>{resultadoImport.leidas}</b></span>
+            <span style={{ color: 'var(--ok)' }}>Agregados: <b>{resultadoImport.agregados}</b></span>
+            <span style={{ color: 'var(--amber)' }}>Omitidos: <b>{resultadoImport.omitidos}</b></span>
+            <span style={{ color: 'var(--red)' }}>Inválidas: <b>{resultadoImport.invalidas}</b></span>
+            <span style={{ color: 'var(--red)' }}>Errores: <b>{resultadoImport.errores}</b></span>
+          </div>
+          {resultadoImport.detalle && <small style={{ color: 'var(--muted)' }}>{resultadoImport.detalle}</small>}
+        </div>
+      )}
 
       <div className="tbl-wrap">
         <table className="tbl">
