@@ -51,9 +51,15 @@ const CON_SINIESTRO = new Set(
 );
 
 function badgeSem(s: Semaforo) {
-  const cls = s === 'rojo' ? 'badge r' : s === 'amarillo' ? 'badge a' : 'badge g';
-  const icon = s === 'rojo' ? '●' : s === 'amarillo' ? '●' : '●';
-  return <span className={cls}>{icon} {s[0].toUpperCase() + s.slice(1)}</span>;
+  const tono = s === 'rojo' ? 'is-rojo' : s === 'amarillo' ? 'is-amarillo' : 'is-verde';
+  return <span className={'operator-card__badge ' + tono}>● {s[0].toUpperCase() + s.slice(1)}</span>;
+}
+
+function inicialesDe(nombre: string) {
+  const partes = (nombre || '').trim().split(/\s+/).filter(Boolean);
+  if (partes.length === 0) return '—';
+  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
+  return (partes[0][0] + partes[1][0]).toUpperCase();
 }
 
 function requiereSiniestro(concepto: string) {
@@ -605,48 +611,64 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
         </div>
       )}
 
-      <div className="tbl-wrap">
-        <table className="tbl">
-          <thead>
-            <tr>
-              <th aria-label="Incidencia" />
-              <th>Operador</th><th>ID</th><th>Unidad</th><th>Inc. mes</th>
-              <th>Última incidencia</th><th>Abiertas</th><th>Material</th><th>Semáforo</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtradas.map((r) => (
-              <tr key={r.id} onClick={() => onOpen(r.id)}>
-                <td>
-                  <button type="button" className="row-alert"
-                    aria-label={'Nueva incidencia para ' + r.nombre}
-                    title="Registrar incidencia"
-                    onClick={(e) => { e.stopPropagation(); abrirIncidencia(r); }}>
-                    <Icon name="i-alert" />
-                  </button>
-                </td>
-                <td>{r.nombre}</td>
-                <td>{r.id}</td>
-                <td>{r.unidad}</td>
-                <td>{r.incidenciasMes}</td>
-                <td>{r.ultimaIncidencia}</td>
-                <td>
-                  {r.abiertas > 0
-                    ? <span className={r.abiertas > 1 ? 'badge r' : 'badge a'}>{r.abiertas} abierta{r.abiertas > 1 ? 's' : ''}</span>
-                    : '0'}
-                </td>
-                <td>
-                  {r.material === 'Al corriente'
-                    ? 'Al corriente'
-                    : <span className="badge r">{r.material}</span>}
-                </td>
-                <td>{badgeSem(r.semaforo)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {filtradas.length === 0 && <div className="empty">No hay operadores con estos filtros.</div>}
+      <div className="bitacoras-grid">
+        {filtradas.map((r) => {
+          const contacto = [
+            r.telefono,
+            [r.contacto, r.parentesco].filter(Boolean).join(' · '),
+            r.material ? 'Material: ' + r.material : ''
+          ].filter(Boolean).join(' · ');
+          return (
+            <article key={r.id} className="operator-card">
+              <header className="operator-card__header">
+                <div className="operator-card__identity">
+                  <div className="operator-card__avatar" aria-hidden="true">
+                    <span>{inicialesDe(r.nombre)}</span>
+                  </div>
+                  <div className="operator-card__title-group">
+                    <h3 className="operator-card__name">{r.nombre}</h3>
+                    <p className="operator-card__subtitle">
+                      {[r.unidad, r.base].filter(Boolean).join(' · ') || '—'}
+                    </p>
+                  </div>
+                </div>
+                {badgeSem(r.semaforo)}
+              </header>
+
+              <section className="operator-card__metrics" aria-label="Resumen actual del operador">
+                <div className="operator-card__metric-item">
+                  <strong className="operator-card__metric-value">{r.incidenciasMes}</strong>
+                  <span className="operator-card__metric-label">Inc. mes</span>
+                </div>
+                <div className="operator-card__metric-item">
+                  <strong className="operator-card__metric-value">{r.abiertas}</strong>
+                  <span className="operator-card__metric-label">Abiertas</span>
+                </div>
+              </section>
+
+              <section className="operator-card__contact" aria-label="Datos de contacto actuales">
+                <p className="operator-card__contact-line">
+                  ID {r.id} · Última: {r.ultimaIncidencia || '—'}
+                </p>
+                <p className="operator-card__contact-line">{contacto || '—'}</p>
+              </section>
+
+              <footer className="operator-card__actions">
+                <button type="button" className="btn primary" onClick={() => onOpen(r.id)}>
+                  <span>Ver</span>
+                </button>
+                <button type="button" className="btn ghost"
+                  aria-label={'Nueva incidencia para ' + r.nombre}
+                  title="Registrar incidencia"
+                  onClick={() => abrirIncidencia(r)}>
+                  <span>Incidencia</span>
+                </button>
+              </footer>
+            </article>
+          );
+        })}
       </div>
+      {filtradas.length === 0 && <div className="empty">No hay operadores con estos filtros.</div>}
 
       {modal?.modo === 'operador' && (
         <div className="modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) cerrar(); }}>
