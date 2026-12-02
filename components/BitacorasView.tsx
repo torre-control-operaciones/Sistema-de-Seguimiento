@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { Icon } from './Icons';
 import { DATOS_CAMBIADOS, dataService, leerFilasCSV } from '@/lib/dataService';
 import { coordDeUbicacion } from '@/lib/geo';
+import { claveOperador, limpiarNombreOperador, normalizarNumeroEmpleado, vinculacionesPendientes } from '@/lib/vinculacion';
 import type { Operador, Semaforo, Unidad } from '@/lib/types';
 
 type Orden = 'nombre' | 'incidencias' | 'abiertas' | 'puntaje';
@@ -35,6 +36,7 @@ type ResultadoImportacion = {
   omitidos: number;
   invalidas: number;
   errores: number;
+  vinculadas: number;
   detalle: string;
 };
 
@@ -118,72 +120,6 @@ function normalizarEncabezado(valor: string) {
     .replace(/^_+|_+$/g, '');
 }
 
-function claveOperador(valor: string) {
-  const v = (valor || '').trim().toLowerCase();
-  return /^\d+$/.test(v) ? v.replace(/^0+(?=\d)/, '') : v;
-}
-
-const NOMBRES_COMUNES = new Set(
-  (
-    'JOSE JUAN LUIS CARLOS JORGE FRANCISCO MIGUEL ANTONIO PEDRO MANUEL JESUS JAVIER ' +
-    'ALEJANDRO ROBERTO FERNANDO RAUL RICARDO ARTURO EDUARDO ENRIQUE GERARDO ALBERTO ' +
-    'ARMANDO DANIEL DAVID MARIO SERGIO MARTIN OSCAR HECTOR RUBEN FELIPE ALFREDO GABRIEL ' +
-    'VICTOR MARCO ANDRES ADRIAN IVAN OMAR JULIO CESAR SALVADOR ERNESTO ALFONSO RAMIRO ' +
-    'GUSTAVO IGNACIO MAURICIO RODRIGO EMILIO LEONARDO TOMAS AGUSTIN HUGO ISAAC JOAQUIN ' +
-    'JULIAN LORENZO MARCOS NOE PABLO RENE ROGELIO ULISES ABEL ADOLFO BENJAMIN BERNARDO ' +
-    'CRISTIAN DIEGO ELIAS EMMANUEL ESTEBAN EUSEBIO FEDERICO GENARO GILBERTO GONZALO ' +
-    'GUILLERMO HERIBERTO HUMBERTO ISRAEL JAIME JONATHAN JOSUE LAZARO LEOPOLDO LUCAS ' +
-    'MATEO MOISES NICOLAS OCTAVIO ORLANDO PATRICIO RAFAEL RAMON RIGOBERTO RODOLFO ' +
-    'ROLANDO RUFINO SAMUEL SANTIAGO SAUL SEBASTIAN SIMON TOBIAS URIEL VALENTIN VICENTE ' +
-    'WENCESLAO YAHIR ZACARIAS ANGEL ' +
-    'MARIA ANA GUADALUPE ROSA ELIZABETH CARMEN PATRICIA LILIA LAURA SANDRA MARTHA ' +
-    'VERONICA ALEJANDRA ADRIANA GABRIELA MONICA YOLANDA SONIA IRMA TERESA CECILIA ' +
-    'BEATRIZ CLAUDIA DIANA ELENA ESTHER EVA GLORIA GRACIELA ISABEL JAZMIN JOSEFINA ' +
-    'LETICIA LIDIA LUCIA MAGDALENA MARGARITA MARIBEL MARISOL MERCEDES MIREYA NORMA ' +
-    'OLGA RAQUEL REBECA ROCIO ROSARIO SILVIA SOCORRO SOLEDAD SUSANA VIRGINIA XIMENA ' +
-    'YESENIA ZULEMA'
-  ).split(' ')
-);
-
-function textoNormalizado(valor: string) {
-  return valor.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
-}
-
-/**
- * Deja el nombre como "NOMBRE(S) APELLIDO(S)".
- * - "PEREZ, JUAN" se convierte en "JUAN PEREZ".
- * - "PEREZ GARCIA, JUAN CARLOS" se convierte en "JUAN CARLOS PEREZ GARCIA".
- * - Sin coma detecta nombres propios comunes; si vienen después de apellidos, los reordena.
- */
-function limpiarNombreOperador(valor: string) {
-  const limpio = (valor || '').replace(/\s+/g, ' ').trim();
-  if (!limpio) return '';
-  const idxComa = limpio.indexOf(',');
-  if (idxComa > 0) {
-    const apellidos = limpio.slice(0, idxComa).replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
-    const nombres = limpio.slice(idxComa + 1).replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
-    if (apellidos && nombres) return textoNormalizado(`${nombres} ${apellidos}`);
-  }
-  const tokens = limpio.split(' ').filter(Boolean);
-  const idxNombre = tokens.findIndex((t) => NOMBRES_COMUNES.has(textoNormalizado(t)));
-  if (idxNombre > 0) {
-    const nombres = tokens.slice(idxNombre);
-    const apellidos = tokens.slice(0, idxNombre);
-    return textoNormalizado([...nombres, ...apellidos].join(' '));
-  }
-  return textoNormalizado(limpio);
-}
-
-function normalizarNumeroEmpleado(valor: string) {
-  let v = (valor || '').trim().replace(/^'+|'+$/g, '').replace(/\s+/g, '');
-  if (/^\d+\.0+$/.test(v)) v = v.replace(/\.0+$/, '');
-  if (/^\d+(?:\.\d+)?E\+\d+$/i.test(v)) {
-    const n = Number(v);
-    if (Number.isFinite(n)) v = String(Math.round(n));
-  }
-  return v;
-}
-
 function pareceNumeroEmpleado(valor: string) {
   const v = normalizarNumeroEmpleado(valor);
   return v.length > 0 && v.length <= 24 && /^[A-Za-z0-9_-]+$/.test(v) && /\d/.test(v);
@@ -246,15 +182,25 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
   const avisoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [menuOperador, setMenuOperador] = useState(false);
   const [subiendo, setSubiendo] = useState(false);
+  const [vinculando, setVinculando] = useState(false);
+  const [pendientes, setPendientes] = useState(0);
   const [resultadoImport, setResultadoImport] = useState<ResultadoImportacion | null>(null);
   const archivoOperadores = useRef<HTMLInputElement | null>(null);
   const menuOperadorRef = useRef<HTMLDivElement | null>(null);
 
   const cargar = useCallback(async (vivo: () => boolean = () => true) => {
     const [ops, uns] = await Promise.all([dataService.getOperadores(), dataService.getUnidades()]);
+    let pendientesVinculacion = 0;
+    try {
+      const incs = await dataService.getIncidencias();
+      pendientesVinculacion = vinculacionesPendientes(incs, ops).length;
+    } catch {
+      pendientesVinculacion = 0;
+    }
     if (vivo()) {
       setRows([...ops]);
       setUnidades([...uns]);
+      setPendientes(pendientesVinculacion);
     }
   }, []);
 
@@ -354,6 +300,41 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
     }
   }
 
+  async function vincularIncidenciasExistentes(mostrarAviso: boolean) {
+    if (vinculando) return { vinculadas: 0, errores: 0, detalle: '' };
+    setVinculando(true);
+    try {
+      const [ops, incs] = await Promise.all([
+        dataService.getOperadores(),
+        dataService.getIncidencias()
+      ]);
+      const pendientesVinculacion = vinculacionesPendientes(incs, ops);
+      if (pendientesVinculacion.length === 0) {
+        if (mostrarAviso) avisar('No hay incidencias pendientes de vincular.', 6000);
+        return { vinculadas: 0, errores: 0, detalle: '' };
+      }
+      const resultado = await dataService.vincularIncidencias(pendientesVinculacion);
+      await cargar();
+      const detalle = resultado.errores
+        ? resultado.primerCodigo === '42501'
+          ? 'Supabase rechazó el enlace por permisos. Ejecuta supabase/pasos/paso_38_permiso_incidencias.sql y vuelve a intentar.'
+          : resultado.primerError
+        : '';
+      if (mostrarAviso) {
+        const partes = [`${resultado.vinculadas} incidencia(s) vinculada(s)`];
+        if (resultado.errores) partes.push(`${resultado.errores} con error`);
+        avisar(`Vinculación: ${partes.join(' · ')}.`, 8000);
+      }
+      return { vinculadas: resultado.vinculadas, errores: resultado.errores, detalle };
+    } catch (err) {
+      const detalle = mensajeError(err);
+      if (mostrarAviso) avisar(detalle, 8000);
+      return { vinculadas: 0, errores: 1, detalle };
+    } finally {
+      setVinculando(false);
+    }
+  }
+
   async function importarOperadores(e: ChangeEvent<HTMLInputElement>) {
     const archivo = e.target.files?.[0];
     e.target.value = '';
@@ -370,7 +351,7 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
       if (filasCrudas.length === 0) {
         setResultadoImport({
           archivo: archivo.name, leidas: 0, agregados: 0, omitidos: 0,
-          invalidas: 0, errores: 0, detalle: 'El archivo está vacío.'
+          invalidas: 0, errores: 0, vinculadas: 0, detalle: 'El archivo está vacío.'
         });
         avisar('El archivo CSV está vacío.', 5000);
         return;
@@ -453,24 +434,27 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
       }
 
       await cargar();
-      const detalle = errores && primerError
-        ? primerError
-        : invalidas && ejemploInvalido
-          ? `Ejemplo de fila no leída: ${ejemploInvalido}`
-          : '';
+      const vinculacion = await vincularIncidenciasExistentes(false);
+      const detalle = [
+        errores && primerError ? primerError : '',
+        invalidas && ejemploInvalido ? `Ejemplo de fila no leída: ${ejemploInvalido}` : ''
+      ].filter(Boolean).join(' · ');
       setResultadoImport({
-        archivo: archivo.name, leidas: datos.length, agregados, omitidos, invalidas, errores, detalle
+        archivo: archivo.name, leidas: datos.length, agregados, omitidos, invalidas, errores,
+        vinculadas: vinculacion.vinculadas, detalle
       });
       const partes = [`${agregados} agregado(s)`];
       if (omitidos) partes.push(`${omitidos} omitido(s) por ya existir`);
       if (invalidas) partes.push(`${invalidas} fila(s) sin OPERADOR o NO. EMPLEADO`);
       if (errores) partes.push(`${errores} con error al guardar`);
-      avisar(`Importación CSV: ${partes.join(' · ')}.`, 8000);
+      if (vinculacion.vinculadas) partes.push(`${vinculacion.vinculadas} incidencia(s) vinculada(s)`);
+      if (vinculacion.errores) partes.push(`${vinculacion.errores} incidencia(s) sin permiso para vincular`);
+      avisar(`Importación CSV: ${partes.join(' · ')}.`, 9000);
     } catch (err) {
       const detalle = mensajeError(err);
       setResultadoImport({
         archivo: archivo.name, leidas: 0, agregados: 0, omitidos: 0,
-        invalidas: 0, errores: 1, detalle
+        invalidas: 0, errores: 1, vinculadas: 0, detalle
       });
       avisar(detalle, 8000);
     } finally {
@@ -575,6 +559,11 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
                 onClick={() => { setMenuOperador(false); archivoOperadores.current?.click(); }}>
                 Subir CSV
               </button>
+              <button type="button" className="btn ghost" style={{ justifyContent: 'flex-start' }}
+                onClick={() => { setMenuOperador(false); void vincularIncidenciasExistentes(true); }}
+                disabled={vinculando}>
+                {vinculando ? 'Vinculando…' : 'Vincular incidencias'}
+              </button>
             </div>
           )}
           <input ref={archivoOperadores} type="file" accept=".csv,text/csv"
@@ -594,8 +583,25 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
             <span style={{ color: 'var(--amber)' }}>Omitidos: <b>{resultadoImport.omitidos}</b></span>
             <span style={{ color: 'var(--red)' }}>Inválidas: <b>{resultadoImport.invalidas}</b></span>
             <span style={{ color: 'var(--red)' }}>Errores: <b>{resultadoImport.errores}</b></span>
+            <span style={{ color: 'var(--ok)' }}>Vinculadas: <b>{resultadoImport.vinculadas}</b></span>
           </div>
           {resultadoImport.detalle && <small style={{ color: 'var(--muted)' }}>{resultadoImport.detalle}</small>}
+        </div>
+      )}
+
+      {pendientes > 0 && (
+        <div className="card" style={{
+          marginBottom: 14, padding: 12, display: 'flex', gap: 12,
+          flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between'
+        }}>
+          <span style={{ fontSize: 13 }}>
+            Hay <b>{pendientes}</b> incidencia(s) sin enlazar con su operador.
+            Se pueden identificar por número de empleado o nombre.
+          </span>
+          <button type="button" className="btn primary" disabled={vinculando}
+            onClick={() => void vincularIncidenciasExistentes(true)}>
+            {vinculando ? 'Vinculando…' : 'Vincular ahora'}
+          </button>
         </div>
       )}
 

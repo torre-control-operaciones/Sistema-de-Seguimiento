@@ -5,6 +5,7 @@ import { Icon } from './Icons';
 import { PieChart } from './charts';
 import { getSupabase } from '@/lib/auth';
 import { DATOS_CAMBIADOS, dataService } from '@/lib/dataService';
+import { claveOperador, indexarOperadores, resolverOperadorIncidencia } from '@/lib/vinculacion';
 import type { Incidencia, Operador, Rol, Seguimiento } from '@/lib/types';
 
 function normalizarTipo(tipo: string) {
@@ -67,10 +68,14 @@ export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = 
       });
     }
     if (!vivo()) return;
-    const elegido = ops.find((o) => o.id === id) || ops[0] || null;
-    const idReal = elegido?.id || id;
+    const indice = indexarOperadores(ops);
+    const elegido = ops.find((o) => o.id === id)
+      || ops.find((o) => claveOperador(o.id) === claveOperador(id))
+      || ops[0] || null;
     setOp(elegido);
-    setIncidencias(incs.filter((i) => i.id_operador === idReal));
+    setIncidencias(elegido
+      ? incs.filter((i) => resolverOperadorIncidencia(i, indice)?.id === elegido.id)
+      : []);
     setPerfiles(mapaPerfiles);
   }, [id]);
 
