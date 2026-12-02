@@ -7,6 +7,7 @@ import type {
   Camara, EventoVelocidad, Incidencia, NuevoSeguimiento, Operador,
   ParametroProveedor, Seguimiento, Unidad
 } from './types';
+import type { ResultadoVinculacion, VinculacionIncidencia } from './vinculacion';
 
 /**
  * Capa de datos. Las pantallas SOLO usan esta interfaz.
@@ -56,6 +57,7 @@ export interface DataService {
   guardarSeguimiento(s: NuevoSeguimiento): Promise<Seguimiento>;
   cerrarIncidencia(id: string, causa: string, accion: string, validacion: string): Promise<void>;
   actualizarSiniestroIncidencia(id: string, datos: { no_siniestro?: string; ajustador?: string }): Promise<void>;
+  vincularIncidencias(actualizaciones: VinculacionIncidencia[]): Promise<ResultadoVinculacion>;
   guardarFotoUnidad(id: string, dataUrl: string): Promise<void>;
   exportarTablas(): Promise<TablaCSV[]>;
   importarCSV(tabla: TablaImportable, texto: string): Promise<ResultadoImportacion>;
@@ -455,6 +457,16 @@ class DemoDataService implements DataService {
     if (datos.no_siniestro !== undefined) inc.no_siniestro = datos.no_siniestro;
     if (datos.ajustador !== undefined) inc.ajustador = datos.ajustador;
   }
+  async vincularIncidencias(actualizaciones: VinculacionIncidencia[]) {
+    const resultado: ResultadoVinculacion = { vinculadas: 0, errores: 0, primerError: '', primerCodigo: '' };
+    actualizaciones.forEach(({ id, id_operador }) => {
+      const inc = demoIncidencias.find((x) => x.id === id);
+      if (!inc) return;
+      inc.id_operador = id_operador;
+      resultado.vinculadas += 1;
+    });
+    return resultado;
+  }
   async guardarFotoUnidad(id: string, dataUrl: string) {
     const u = demoUnidades.find((x) => x.id_eco === id);
     if (u) u.foto = dataUrl;
@@ -749,6 +761,45 @@ class SupabaseDataService implements DataService {
     const { error } = await this.sb().from('incidencias').update(payload).eq('id', id);
     if (error) throw error;
   }
+  async vincularIncidencias(actualizaciones: VinculacionIncidencia[]) {
+    const resultado: ResultadoVinculacion = { vinculadas: 0, errores: 0, primerError: '', primerCodigo: '' };
+    if (actualizaciones.length === 0) return resultado;
+
+    const porOperador = new Map<string, string[]>();
+    actualizaciones.forEach(({ id, id_operador }) => {
+      const ids = porOperador.get(id_operador);
+      if (ids) ids.push(id);
+      else porOperador.set(id_operador, [id]);
+    });
+
+    const { data: authData } = await this.sb().auth.getUser();
+    const actualizadoPor = authData.user?.id || null;
+
+    for (const [idOperador, ids] of porOperador) {
+      // Lotes de 100 para no exceder el largo de la URL de Supabase.
+      for (let i = 0; i < ids.length; i += 100) {
+        const lote = ids.slice(i, i + 100);
+        const { error } = await this.sb()
+          .from('incidencias')
+          .update({
+            id_operador: idOperador,
+            actualizado_en: new Date().toISOString(),
+            actualizado_por: actualizadoPor
+          })
+          .in('id', lote);
+        if (error) {
+          resultado.errores += lote.length;
+          if (!resultado.primerError) {
+            resultado.primerError = error.message;
+            resultado.primerCodigo = (error as { code?: string }).code || '';
+          }
+        } else {
+          resultado.vinculadas += lote.length;
+        }
+      }
+    }
+    return resultado;
+  }
   async guardarFotoUnidad(id: string, dataUrl: string) {
     const sb = this.sb();
     const blob = await (await fetch(dataUrl)).blob();
@@ -813,6 +864,7 @@ export const dataService: DataService = {
   guardarSeguimiento: (s) => medir('Guardar seguimiento', () => impl.guardarSeguimiento(s)),
   cerrarIncidencia: (id, causa, accion, validacion) => medir('Cerrar incidencia', () => impl.cerrarIncidencia(id, causa, accion, validacion)),
   actualizarSiniestroIncidencia: (id, datos) => mutar('Actualizar siniestro', 'incidencias', () => impl.actualizarSiniestroIncidencia(id, datos)),
+  vincularIncidencias: (actualizaciones) => mutar('Vincular incidencias', 'incidencias', () => impl.vincularIncidencias(actualizaciones)),
   guardarFotoUnidad: (id, dataUrl) => medir('Guardar foto', () => impl.guardarFotoUnidad(id, dataUrl)),
   exportarTablas: (...a) => medir('Respaldo', () => impl.exportarTablas(...a)),
   importarCSV: (tabla, texto) => medir('Importar CSV', () => impl.importarCSV(tabla, texto)),
