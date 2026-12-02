@@ -356,7 +356,9 @@ El mapa usa **Leaflet 1.9.4 + leaflet.heat 1.0.0 empaquetados localmente** con `
   - Se agregan solo los operadores cuyo número de empleado **no exista** en el sistema.
   - Si el número ya existe en la tabla o se repite dentro del archivo, el registro se omite y no se duplica.
   - Las filas sin `OPERADOR` o sin `NO. EMPLEADO` se ignoran y se reportan en el resumen.
-  - Al terminar, la tabla se recarga sola y el aviso indica cuántos se agregaron, cuántos se omitieron y cuántas filas fueron inválidas.
+  - Acepta nombres con comas aunque el CSV no use comillas, por ejemplo `PEREZ, JUAN,0412`. El número de empleado se detecta por su valor y los demás campos se unen como nombre.
+  - Si el nombre viene como **`APELLIDOS, NOMBRE`** se guarda como **`NOMBRE APELLIDOS`** (`PEREZ, JUAN` → `JUAN PEREZ`). Si viene como `NOMBRE APELLIDOS` se conserva; cuando detecta un nombre propio después de los apellidos, lo reordena.
+  - Al terminar, la tabla se recarga sola y aparece un panel con filas leídas, agregados, omitidos, inválidas y errores, además del detalle de la primera fila que no se pudo leer.
 - Si **Nuevo operador** responde con un error de permisos, ejecuta una vez `supabase/pasos/paso_37_permiso_operadores.sql`. Recrea las políticas de alta/edición de `operadores` para cualquier usuario activo, sin importar si es Gerencia o Coordinación. El permiso también aplica a la carga masiva por CSV.
 - Si falla **Nueva incidencia**, ejecuta `supabase/pasos/paso_38_permiso_incidencias.sql`. Hace lo mismo con `incidencias` y `seguimientos`, e incluye el permiso para cerrar incidencias.
 - Cada fila de operador tiene un icono de incidencia. Al dar clic se abre el modal de captura con fecha/hora (botón **Ahora** para tomar la hora actual del equipo), concepto, unidades `T` con su estatus, remolques `R`, ubicación, coordenadas, tipo de contacto, ¿Contestó?, quien detecta y comentarios.
