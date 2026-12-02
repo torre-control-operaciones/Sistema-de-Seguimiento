@@ -7,10 +7,10 @@ import { getSupabase } from '@/lib/auth';
 import { DATOS_CAMBIADOS, dataService } from '@/lib/dataService';
 import type { Incidencia, Operador, Rol, Seguimiento } from '@/lib/types';
 
-const TIPOS_SCORECARD = [
-  'Cám. tapada', 'Parada no autorizada', 'Desvío',
-  'Percance', 'Robo consumado', 'Robo parcial', 'Cristalazo', 'Volcadura', 'Vandalismo'
-];
+function normalizarTipo(tipo: string) {
+  const t = (tipo || '').trim();
+  return t || 'Sin tipo';
+}
 
 function fechaHoraMX(valor: string) {
   const d = new Date(valor);
@@ -78,20 +78,16 @@ export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = 
   const score = useMemo(() => {
     const desde = Date.now() - 90 * 86400000;
     const rec = incidencias.filter((i) => new Date(i.fecha).getTime() >= desde);
-    const conteo: Record<string, number> = {};
-    TIPOS_SCORECARD.forEach((t) => { conteo[t] = 0; });
+    const conteo = new Map<string, number>();
     rec.forEach((i) => {
-      const tipo = (i.tipo || '').trim();
-      if (conteo[tipo] !== undefined) conteo[tipo] += 1;
+      const tipo = normalizarTipo(i.tipo);
+      conteo.set(tipo, (conteo.get(tipo) || 0) + 1);
     });
-    return { conteo, total90: rec.length };
+    const pie = [...conteo.entries()]
+      .map(([label, value]) => ({ label, value }))
+      .sort((a, b) => b.value - a.value || a.label.localeCompare(b.label));
+    return { total90: rec.length, pie };
   }, [incidencias]);
-
-  const pieScore = useMemo(() => (
-    TIPOS_SCORECARD
-      .map((t) => ({ label: t, value: score.conteo[t] || 0 }))
-      .filter((i) => i.value > 0)
-  ), [score]);
 
   const incidenciasRecientes = useMemo(() => (
     [...incidencias].sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime())
@@ -176,7 +172,7 @@ export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = 
 
           <div style={{ minWidth: 0 }}>
             <h3 style={{ marginBottom: 10 }}>Scorecard de 90 días</h3>
-            <PieChart items={pieScore} titulo="Scorecard de 90 días" />
+            <PieChart items={score.pie} titulo="Scorecard de 90 días" />
           </div>
         </div>
       </div>
