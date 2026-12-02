@@ -155,6 +155,23 @@ export function parsearCSV(texto: string): Fila[] {
   let campo = '';
   let enComillas = false;
 
+  const primeraLinea = limpio.split(/\r?\n/, 1)[0] || '';
+  let comas = 0;
+  let puntoYComa = 0;
+  let tabs = 0;
+  let dentroComillas = false;
+  for (const ch of primeraLinea) {
+    if (ch === '"') dentroComillas = !dentroComillas;
+    else if (!dentroComillas) {
+      if (ch === ',') comas += 1;
+      else if (ch === ';') puntoYComa += 1;
+      else if (ch === '\t') tabs += 1;
+    }
+  }
+  const delim = puntoYComa > comas && puntoYComa >= tabs ? ';'
+    : tabs > comas && tabs > puntoYComa ? '\t'
+      : ',';
+
   for (let i = 0; i < limpio.length; i += 1) {
     const ch = limpio[i];
     if (enComillas) {
@@ -164,7 +181,7 @@ export function parsearCSV(texto: string): Fila[] {
       } else campo += ch;
     } else if (ch === '"') {
       enComillas = true;
-    } else if (ch === ',') {
+    } else if (ch === delim) {
       fila.push(campo); campo = '';
     } else if (ch === '\n') {
       fila.push(campo); filas.push(fila); fila = []; campo = '';
