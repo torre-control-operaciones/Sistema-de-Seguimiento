@@ -12,6 +12,14 @@ function normalizarTipo(tipo: string) {
   return t || 'Sin tipo';
 }
 
+const TIPOS_CON_SINIESTRO = new Set(
+  ['Percance', 'Volcadura', 'Cristalazo', 'Vandalismo'].map((t) => t.toLowerCase())
+);
+
+function requiereSiniestro(tipo: string) {
+  return TIPOS_CON_SINIESTRO.has((tipo || '').trim().toLowerCase());
+}
+
 function fechaHoraMX(valor: string) {
   const d = new Date(valor);
   if (Number.isNaN(d.getTime())) return valor || '—';
@@ -34,6 +42,8 @@ export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = 
   const [perfiles, setPerfiles] = useState<Record<string, string>>({});
   const [abrirForm, setAbrirForm] = useState(abrirFormInicial);
   const [cerrarId, setCerrarId] = useState('');
+  const [siniestroId, setSiniestroId] = useState('');
+  const [siniestroForm, setSiniestroForm] = useState({ no_siniestro: '', ajustador: '', guardando: false });
   const [msg, setMsg] = useState('');
   const [form, setForm] = useState({
     canal: 'Llamada', contesto: true, version: '', paso: '1. Contacto inicial', cumple: true,
@@ -140,6 +150,33 @@ export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = 
     }
   }
 
+  async function guardarSiniestro(inc: Incidencia) {
+    const faltanSiniestro = !(inc.no_siniestro || '').trim();
+    const faltaAjustador = !(inc.ajustador || '').trim();
+    if (faltanSiniestro && !siniestroForm.no_siniestro.trim()) {
+      setMsg('Captura el No. de Siniestro.');
+      return;
+    }
+    if (faltaAjustador && !siniestroForm.ajustador.trim()) {
+      setMsg('Captura el Ajustador.');
+      return;
+    }
+    setSiniestroForm((f) => ({ ...f, guardando: true }));
+    try {
+      await dataService.actualizarSiniestroIncidencia(inc.id, {
+        no_siniestro: faltanSiniestro ? siniestroForm.no_siniestro.trim() : undefined,
+        ajustador: faltaAjustador ? siniestroForm.ajustador.trim() : undefined
+      });
+      await cargar();
+      setSiniestroId('');
+      setSiniestroForm({ no_siniestro: '', ajustador: '', guardando: false });
+      setMsg('Datos de siniestro actualizados.');
+    } catch (error) {
+      setSiniestroForm((f) => ({ ...f, guardando: false }));
+      setMsg(error instanceof Error ? error.message : 'No se pudieron guardar los datos del siniestro.');
+    }
+  }
+
   return (
     <>
       <div className="card" style={{ marginBottom: 14 }}>
@@ -222,6 +259,9 @@ export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = 
         <div style={{ display: 'grid', gap: 10 }}>
           {incidenciasRecientes.map((inc) => {
             const usuarioCaptura = (inc.creado_por && perfiles[inc.creado_por]) || inc.quien_detecta || '—';
+            const faltaSiniestro = !(inc.no_siniestro || '').trim();
+            const faltaAjustador = !(inc.ajustador || '').trim();
+            const faltanDatosSiniestro = requiereSiniestro(inc.tipo) && (faltaSiniestro || faltaAjustador);
             return (
               <div key={inc.id} style={{ borderLeft: '3px solid var(--accent)', paddingLeft: 12, paddingBottom: 2 }}>
                 <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 4 }}>
@@ -238,24 +278,64 @@ export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = 
                   <span>{(inc.comentarios || '').trim() || '—'}</span>
                 </div>
 
-                {inc.estatus === 'abierta' && (
-                  <div style={{ marginTop: 8 }}>
-                    <button className="btn ghost" onClick={() => setCerrarId(inc.id)}>Cerrar incidencia</button>
-                    {cerrarId === inc.id && (
-                      <div style={{ display: 'grid', gap: 8, marginTop: 8, maxWidth: 520 }}>
-                        <label className="field"><input placeholder="Causa raíz" value={cierre.causa}
-                          onChange={(e) => setCierre({ ...cierre, causa: e.target.value })} /></label>
-                        <label className="field"><input placeholder="Acción correctiva" value={cierre.accion}
-                          onChange={(e) => setCierre({ ...cierre, accion: e.target.value })} /></label>
-                        <label className="field"><input placeholder="Validación del coordinador" value={cierre.validacion}
-                          onChange={(e) => setCierre({ ...cierre, validacion: e.target.value })} /></label>
-                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                          <button className="btn primary" type="button" onClick={cerrar}>Confirmar cierre</button>
-                          <button className="btn ghost" type="button" onClick={() => setCerrarId('')}>Cancelar</button>
-                          <small style={{ color: 'var(--muted)' }}>{msg}</small>
-                        </div>
-                      </div>
+                {(inc.estatus === 'abierta' || faltanDatosSiniestro) && (
+                  <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    {inc.estatus === 'abierta' && (
+                      <button className="btn ghost" type="button" onClick={() => setCerrarId(inc.id)}>
+                        Cerrar incidencia
+                      </button>
                     )}
+                    {faltanDatosSiniestro && (
+                      <button className="btn ghost" type="button" onClick={() => {
+                        setSiniestroId(inc.id);
+                        setSiniestroForm({ no_siniestro: '', ajustador: '', guardando: false });
+                      }}>
+                        Completar siniestro
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {inc.estatus === 'abierta' && cerrarId === inc.id && (
+                  <div style={{ display: 'grid', gap: 8, marginTop: 8, maxWidth: 520 }}>
+                    <label className="field"><input placeholder="Causa raíz" value={cierre.causa}
+                      onChange={(e) => setCierre({ ...cierre, causa: e.target.value })} /></label>
+                    <label className="field"><input placeholder="Acción correctiva" value={cierre.accion}
+                      onChange={(e) => setCierre({ ...cierre, accion: e.target.value })} /></label>
+                    <label className="field"><input placeholder="Validación del coordinador" value={cierre.validacion}
+                      onChange={(e) => setCierre({ ...cierre, validacion: e.target.value })} /></label>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <button className="btn primary" type="button" onClick={cerrar}>Confirmar cierre</button>
+                      <button className="btn ghost" type="button" onClick={() => setCerrarId('')}>Cancelar</button>
+                      <small style={{ color: 'var(--muted)' }}>{msg}</small>
+                    </div>
+                  </div>
+                )}
+
+                {faltanDatosSiniestro && siniestroId === inc.id && (
+                  <div style={{ display: 'grid', gap: 8, marginTop: 8, maxWidth: 520 }}>
+                    {faltaSiniestro && (
+                      <label className="field">
+                        <span style={{ color: 'var(--muted)', fontSize: 12 }}>No. de Siniestro</span>
+                        <input value={siniestroForm.no_siniestro} placeholder="No. de Siniestro"
+                          onChange={(e) => setSiniestroForm({ ...siniestroForm, no_siniestro: e.target.value })} />
+                      </label>
+                    )}
+                    {faltaAjustador && (
+                      <label className="field">
+                        <span style={{ color: 'var(--muted)', fontSize: 12 }}>Ajustador</span>
+                        <input value={siniestroForm.ajustador} placeholder="Ajustador"
+                          onChange={(e) => setSiniestroForm({ ...siniestroForm, ajustador: e.target.value })} />
+                      </label>
+                    )}
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <button className="btn primary" type="button" disabled={siniestroForm.guardando}
+                        onClick={() => void guardarSiniestro(inc)}>
+                        {siniestroForm.guardando ? 'Guardando...' : 'Guardar datos'}
+                      </button>
+                      <button className="btn ghost" type="button" onClick={() => setSiniestroId('')}>Cancelar</button>
+                      <small style={{ color: 'var(--muted)' }}>{msg}</small>
+                    </div>
                   </div>
                 )}
               </div>
