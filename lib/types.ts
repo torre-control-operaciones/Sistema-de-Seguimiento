@@ -1,12 +1,21 @@
-export type Rol = 'coordinador' | 'gerencia';
+export type Rol = 'coordinador' | 'gerencia' | 'jefe' | 'desarrollador' | 'supervisor';
 export type Semaforo = 'verde' | 'amarillo' | 'rojo';
 export type EstatusIncidencia = 'abierta' | 'cerrada' | 'cancelada';
 
-export interface Perfil {
+/** Permisos efectivos del usuario, guardados en public.perfiles. */
+export interface Permisos {
+  puede_editar: boolean;
+  puede_respaldar: boolean;
+  puede_administrar: boolean;
+}
+
+export interface Perfil extends Permisos {
   id: string;
   nombre: string;
+  email?: string;
   rol: Rol;
   region: string;
+  regiones?: string[];
   activo: boolean;
 }
 
@@ -24,6 +33,32 @@ export interface Operador {
   contacto: string;
   parentesco: string;
   base: string;
+}
+
+/** Catálogo del material (se conserva por compatibilidad; el préstamo nuevo no lo usa). */
+export interface Material {
+  id: string;
+  descripcion: string;
+  estatus: string;
+}
+
+/**
+ * Préstamo de material con los 8 campos operativos:
+ * Operador, No. Empleado, Fecha del Préstamo, Condiciones del Préstamo,
+ * Fecha de Entrega, Condiciones de la Entrega, Estatus y Comentario.
+ */
+export type EstatusPrestamo = 'Prestamo' | 'Entregado' | 'Reposicion';
+
+export interface PrestamoMaterial {
+  id: string;
+  operador: string;
+  no_empleado: string;
+  fecha_prestamo: string | null;
+  condiciones_prestamo: string;
+  fecha_entrega: string | null;
+  condiciones_entrega: string;
+  estatus: EstatusPrestamo;
+  comentario: string;
 }
 
 export interface Unidad {
@@ -91,9 +126,49 @@ export interface Seguimiento {
   fecha_limite: string;
   creado_por: string;
   creado_en: string;
+  tipo?: 'seguimiento' | 'cierre';
+  causa_raiz?: string;
+  accion_correctiva?: string;
+  validacion_supervisor?: string;
 }
 
 export type NuevoSeguimiento = Omit<Seguimiento, 'id' | 'creado_por' | 'creado_en'>;
+
+/** Fila de public.v_scorecard_90 */
+export interface Scorecard90 {
+  id_operador: string;
+  nombre: string;
+  total_90: number;
+  camara_tapada: number;
+  paradas_no_aut: number;
+  desvios: number;
+  percance: number;
+  robo_consumado: number;
+  robo_parcial: number;
+  cristalazo: number;
+  volcadura: number;
+  vandalismo: number;
+}
+
+/** Fila de public.imp_estadias */
+export interface Estadia {
+  id: string;
+  fecha: string;
+  unidad: string;
+  operador: string;
+  autorizadas: number;
+  pct_autorizadas: number;
+  no_autorizadas: number;
+  pct_no_autorizadas: number;
+  total: number;
+}
+
+/** Fila del catálogo public.cat_tipos_incidencia */
+export interface TipoIncidencia {
+  codigo: string;
+  descripcion: string;
+  critica: boolean;
+}
 
 export interface Camara {
   id: string;

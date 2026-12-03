@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { Perfil, Rol } from './types';
+import type { Perfil, Permisos, Rol } from './types';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
 const ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
@@ -28,8 +28,28 @@ export function getSupabase(): SupabaseClient | null {
   return client;
 }
 
+/** Permisos por defecto cuando la tabla perfiles todavía no tiene las columnas. */
+export function permisosDeRol(rol: Rol): Permisos {
+  switch (rol) {
+    case 'desarrollador':
+      return { puede_editar: true, puede_respaldar: true, puede_administrar: true };
+    case 'coordinador':
+      return { puede_editar: true, puede_respaldar: false, puede_administrar: false };
+    case 'supervisor':
+      return { puede_editar: true, puede_respaldar: false, puede_administrar: false };
+    case 'jefe':
+    case 'gerencia':
+    default:
+      return { puede_editar: false, puede_respaldar: false, puede_administrar: false };
+  }
+}
+
 /* Usuarios SOLO de demostración. Sustituir por Supabase Auth cuando haya entorno. */
 export const DEMO_USERS: Record<string, { p: string; n: string; r: Rol }> = {
+  jose: { p: '1234', n: 'Jose Cedillo', r: 'coordinador' },
+  yair: { p: '1234', n: 'Yair Cortes', r: 'coordinador' },
+  gilberto: { p: '1234', n: 'Gilberto Monreal', r: 'jefe' },
+  melany: { p: '1234', n: 'Melany Ortega', r: 'desarrollador' },
   coordinador: { p: '1234', n: 'Carlos Ruiz', r: 'coordinador' },
   gerencia: { p: '1234', n: 'Ana Patel', r: 'gerencia' }
 };
@@ -53,6 +73,42 @@ export function borrarDemoUsuario() {
   if (typeof window !== 'undefined') sessionStorage.removeItem(DEMO_KEY);
 }
 
+function booleano(valor: unknown): boolean | undefined {
+  if (valor === undefined || valor === null || valor === '') return undefined;
+  return valor === true || String(valor).toLowerCase() === 'true';
+}
+
+function listaRegiones(valor: unknown): string[] {
+  if (Array.isArray(valor)) {
+    const lista = valor.map(String).map((x) => x.trim()).filter(Boolean);
+    return lista.length ? lista : ['Todas'];
+  }
+  if (typeof valor === 'string' && valor.trim()) {
+    const lista = valor.replace(/[{}\"]/g, '').split(',').map((x) => x.trim()).filter(Boolean);
+    return lista.length ? lista : ['Todas'];
+  }
+  return ['Todas'];
+}
+
+/** Convierte una fila de public.perfiles en el usuario de la sesión. */
+function perfilDesde(fila: Record<string, unknown>, id: string, email: string): AuthUser {
+  const rol = (String(fila.rol ?? 'coordinador')) as Rol;
+  const def = permisosDeRol(rol);
+  return {
+    id,
+    username: email,
+    nombre: String(fila.nombre ?? '') || email.split('@')[0] || 'Usuario',
+    email: String(fila.email ?? '') || email,
+    rol,
+    region: String(fila.region ?? 'Todas') || 'Todas',
+    regiones: listaRegiones(fila.regiones),
+    activo: fila.activo !== false && String(fila.activo ?? 'true').toLowerCase() !== 'false',
+    puede_editar: booleano(fila.puede_editar) ?? def.puede_editar,
+    puede_respaldar: booleano(fila.puede_respaldar) ?? def.puede_respaldar,
+    puede_administrar: booleano(fila.puede_administrar) ?? def.puede_administrar
+  };
+}
+
 function demoUser(username: string): AuthUser | null {
   const d = DEMO_USERS[username];
   if (!d) return null;
@@ -60,19 +116,23 @@ function demoUser(username: string): AuthUser | null {
     id: 'demo-' + username,
     username,
     nombre: d.n,
+    email: username + '@demo.local',
     rol: d.r,
     region: 'Todas',
-    activo: true
+    regiones: ['Todas'],
+    activo: true,
+    ...permisosDeRol(d.r)
   };
 }
 
 export async function signIn(username: string, password: string): Promise<AuthUser> {
   const sb = getSupabase();
   if (!sb) {
-    const d = DEMO_USERS[username.trim().toLowerCase()];
+    const clave = username.trim().toLowerCase();
+    const d = DEMO_USERS[clave];
     if (!d || d.p !== password) throw new Error('Usuario o contraseña incorrectos. Revisa los datos e inténtalo de nuevo.');
-    guardarDemoUsuario(username.trim().toLowerCase());
-    return demoUser(username.trim().toLowerCase()) as AuthUser;
+    guardarDemoUsuario(clave);
+    return demoUser(clave) as AuthUser;
   }
 
   const { data, error } = await sb.auth.signInWithPassword({
@@ -84,7 +144,7 @@ export async function signIn(username: string, password: string): Promise<AuthUs
 
   const { data: perfil } = await sb
     .from('perfiles')
-    .select('id,nombre,rol,region,activo')
+    .select('*')
     .eq('id', data.user.id)
     .maybeSingle();
 
@@ -93,14 +153,21 @@ export async function signIn(username: string, password: string): Promise<AuthUs
     throw new Error('Tu usuario está inactivo. Solicita acceso al coordinador.');
   }
 
-  return {
-    id: data.user.id,
-    username: data.user.email || username,
-    nombre: (perfil?.nombre as string) || (data.user.email?.split('@')[0] || 'Usuario'),
-    rol: (perfil?.rol as Rol) || 'coordinador',
-    region: (perfil?.region as string) || 'Todas',
-    activo: perfil?.activo !== false
-  };
+  const email = data.user.email || username;
+  if (!perfil) {
+    return {
+      id: data.user.id,
+      username: email,
+      nombre: email.split('@')[0] || 'Usuario',
+      email,
+      rol: 'jefe',
+      region: 'Todas',
+      regiones: ['Todas'],
+      activo: true,
+      ...permisosDeRol('jefe')
+    };
+  }
+  return perfilDesde(perfil as Record<string, unknown>, data.user.id, email);
 }
 
 export async function signOut(): Promise<void> {
@@ -119,16 +186,23 @@ export async function currentUser(): Promise<AuthUser | null> {
   if (!data.user) return null;
   const { data: perfil } = await sb
     .from('perfiles')
-    .select('id,nombre,rol,region,activo')
+    .select('*')
     .eq('id', data.user.id)
     .maybeSingle();
   if (perfil && perfil.activo === false) return null;
-  return {
-    id: data.user.id,
-    username: data.user.email || '',
-    nombre: (perfil?.nombre as string) || data.user.email?.split('@')[0] || 'Usuario',
-    rol: (perfil?.rol as Rol) || 'coordinador',
-    region: (perfil?.region as string) || 'Todas',
-    activo: perfil?.activo !== false
-  };
+  const email = data.user.email || '';
+  if (!perfil) {
+    return {
+      id: data.user.id,
+      username: email,
+      nombre: email.split('@')[0] || 'Usuario',
+      email,
+      rol: 'jefe',
+      region: 'Todas',
+      regiones: ['Todas'],
+      activo: true,
+      ...permisosDeRol('jefe')
+    };
+  }
+  return perfilDesde(perfil as Record<string, unknown>, data.user.id, email);
 }
