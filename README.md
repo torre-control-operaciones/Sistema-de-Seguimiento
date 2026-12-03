@@ -4,7 +4,8 @@ Next.js (App Router, TypeScript) con exportación estática en GitHub Pages y Su
 
 - URL: `https://torre-control-operaciones.github.io/TrackView/`
 - Guía completa, paso a paso y 100% en navegador: [`GUIA.md`](./GUIA.md)
-- SQL de instalación en 27 pasos pequeños (evita el límite de pegado del SQL Editor): [`supabase/pasos/`](./supabase/pasos/)
+- SQL de instalación en pasos pequeños (`paso_01` … `paso_16`, menos de 3 KB cada uno): [`supabase/pasos/`](./supabase/pasos/)
+- Esquema único: una sola tabla por conjunto de datos (`imp_incidencias`, `imp_unidades`, `imp_estadias`, `operadores`, `prestamos_material`, `seguimientos`, `perfiles`, `cat_tipos_incidencia`) y la vista `v_scorecard_90`. No hay tablas de importación separadas.
 - Carga de datos reales desde CSV/Excel: [sección 10 de `GUIA.md`](./GUIA.md#10-cargar-tus-datos-reales-desde-csv--excel)
 - Variables públicas de ejemplo: [`.env.example`](./.env.example)
 
@@ -14,10 +15,10 @@ Next.js (App Router, TypeScript) con exportación estática en GitHub Pages y Su
 2. Ficha 360 del operador
 3. Unidades
 4. Dashboard Incidencias
-5. Dashboard Cámaras
-6. Dashboard Velocidad
-7. Dashboard Estadías (en proceso)
-8. Dashboard Proveedor
+5. Dashboard Cámaras (sin tabla; estado informativo)
+6. Dashboard Velocidad (sin tabla; estado informativo)
+7. Dashboard Estadías
+8. Dashboard Proveedor (sin tabla; estado informativo)
 9. Respaldo
 
 ## Arranque local (opcional)
