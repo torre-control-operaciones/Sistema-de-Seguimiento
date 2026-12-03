@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import DashboardFilters, { type FiltrosDash } from './DashboardFilters';
+import BotonCargaCSV from './BotonCargaCSV';
 import FiltrosIncidenciasUI, { type FiltrosIncidencias } from './FiltrosIncidencias';
 import { BarList, GeoBubbles, MonthlyCompare, PieChart, WeekHourHeat } from './charts';
 import MapaCalor, { type PuntoMapa } from './MapaCalor';
@@ -206,6 +207,7 @@ export function DashboardIncidencias() {
 
   return (
     <>
+      <BotonCargaCSV tabla="imp_incidencias" etiqueta="Subir CSV de incidencias" />
       <FiltrosIncidenciasUI
         value={f}
         onChange={setF}
@@ -279,6 +281,7 @@ export function DashboardCamaras() {
 
   return (
     <>
+      <BotonCargaCSV tabla="imp_camaras" etiqueta="Subir CSV de cámaras" />
       <DashboardFilters value={f} onChange={setF} ocultarRegion />
       <div className="kpis">
         <div className="kpi"><small>Unidades con cámara</small><b>{visibles.length}</b></div>
@@ -338,6 +341,7 @@ export function DashboardVelocidad() {
 
   return (
     <>
+      <BotonCargaCSV tabla="eventos_velocidad" etiqueta="Subir CSV de velocidades" />
       <DashboardFilters value={f} onChange={setF} />
       <div className="kpis">
         <div className="kpi"><small>Eventos reportados</small><b>{rows.length}</b></div>
@@ -359,6 +363,7 @@ export function DashboardVelocidad() {
 export function DashboardEstadias() {
   return (
     <>
+      <BotonCargaCSV tabla="imp_estadias" etiqueta="Subir CSV de estadías" />
       <DashboardFilters value={{ periodo: '30', region: 'Todas', comparativo: false }} onChange={() => undefined} />
       <div className="empty" style={{ textAlign: 'left' }}>
         <b>Dashboard Estadías · en proceso de implementación</b>
