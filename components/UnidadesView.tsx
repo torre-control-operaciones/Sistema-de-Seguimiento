@@ -30,7 +30,9 @@ async function comprimir(file: File): Promise<string> {
   return salida;
 }
 
-export default function UnidadesView({ rol, usuario }: { rol: Rol; usuario?: { email: string; id: string } }) {
+export default function UnidadesView({ rol, usuario, puedeEditar = false }: {
+  rol: Rol; usuario?: { email: string; id: string }; puedeEditar?: boolean;
+}) {
   const [unidades, setUnidades] = useState<Unidad[]>([]);
   const [q, setQ] = useState('');
   const [estatus, setEstatus] = useState('Todos');
@@ -132,8 +134,10 @@ export default function UnidadesView({ rol, usuario }: { rol: Rol; usuario?: { e
             <h3>Foto de la unidad</h3>
             {sel.foto && <img src={sel.foto} alt={'Foto de ' + sel.id_eco}
               style={{ maxWidth: 320, width: '100%', borderRadius: 'var(--r-md)', marginBottom: 10 }} />}
-            <label className="btn ghost"><Icon name="i-plus" />Cargar imagen
-              <input type="file" accept="image/*" hidden onChange={subir} /></label>
+            {puedeEditar && (
+              <label className="btn ghost"><Icon name="i-plus" />Cargar imagen
+                <input type="file" accept="image/*" hidden onChange={subir} /></label>
+            )}
             <small style={{ display: 'block', marginTop: 8, color: 'var(--muted)' }}>{msg}</small>
           </div>
         </div>

@@ -5,10 +5,15 @@ import { Icon } from './Icons';
 import { DATOS_CAMBIADOS, dataService, leerFilasCSV } from '@/lib/dataService';
 import { coordDeUbicacion } from '@/lib/geo';
 import { claveOperador, limpiarNombreOperador, normalizarNumeroEmpleado, vinculacionesPendientes } from '@/lib/vinculacion';
-import type { Operador, Semaforo, Unidad } from '@/lib/types';
+import type { EstatusPrestamo, Operador, Permisos, PrestamoMaterial, Semaforo, TipoIncidencia, Unidad } from '@/lib/types';
 
 type Orden = 'nombre' | 'incidencias' | 'abiertas' | 'puntaje';
-type Modal = { modo: 'operador' } | { modo: 'incidencia'; operador: Operador } | null;
+type Modal =
+  | { modo: 'operador' }
+  | { modo: 'incidencia'; operador: Operador }
+  | { modo: 'editar'; operador: Operador }
+  | { modo: 'prestamo'; operador: Operador }
+  | null;
 
 type IncidenciaForm = {
   fecha: string;
@@ -38,6 +43,25 @@ type ResultadoImportacion = {
   errores: number;
   vinculadas: number;
   detalle: string;
+};
+
+type EdicionForm = {
+  telefono: string;
+  contacto: string;
+  parentesco: string;
+  error: string;
+  guardando: boolean;
+};
+
+type PrestamoForm = {
+  fecha_prestamo: string;
+  condiciones_prestamo: string;
+  fecha_entrega: string;
+  condiciones_entrega: string;
+  estatus: EstatusPrestamo;
+  comentario: string;
+  error: string;
+  guardando: boolean;
 };
 
 const CONCEPTOS = [
@@ -175,7 +199,10 @@ function mensajeError(e: unknown) {
   return 'No se pudo guardar la información.';
 }
 
-export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirForm?: boolean) => void }) {
+export default function BitacorasView({ onOpen, permisos }: {
+  onOpen: (id: string, abrirForm?: boolean) => void;
+  permisos: Permisos;
+}) {
   const [rows, setRows] = useState<Operador[]>([]);
   const [unidades, setUnidades] = useState<Unidad[]>([]);
   const [q, setQ] = useState('');
@@ -184,6 +211,22 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
   const [modal, setModal] = useState<Modal>(null);
   const [opForm, setOpForm] = useState({ nombre: '', numero: '', error: '', guardando: false });
   const [incForm, setIncForm] = useState<IncidenciaForm>(inicialIncidencia);
+  const [editForm, setEditForm] = useState<EdicionForm>({
+    telefono: '', contacto: '', parentesco: '', error: '', guardando: false
+  });
+  const [prestamoForm, setPrestamoForm] = useState<PrestamoForm>({
+    fecha_prestamo: ahoraLocal().fecha,
+    condiciones_prestamo: '',
+    fecha_entrega: '',
+    condiciones_entrega: '',
+    estatus: 'Prestamo',
+    comentario: '',
+    error: '',
+    guardando: false
+  });
+  const [tipos, setTipos] = useState<TipoIncidencia[]>([]);
+  const [prestamos, setPrestamos] = useState<PrestamoMaterial[]>([]);
+  const [cargandoPrestamo, setCargandoPrestamo] = useState(false);
   const [aviso, setAviso] = useState('');
   const avisoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [menuOperador, setMenuOperador] = useState(false);
@@ -220,6 +263,14 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
       window.removeEventListener(DATOS_CAMBIADOS, actualizar);
     };
   }, [cargar]);
+
+  useEffect(() => {
+    let vivo = true;
+    dataService.getTiposIncidencia()
+      .then((t) => { if (vivo && t.length) setTipos(t); })
+      .catch(() => { /* se usa la lista de respaldo */ });
+    return () => { vivo = false; };
+  }, []);
 
   useEffect(() => {
     if (!menuOperador) return;
@@ -267,6 +318,7 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
   const vencidos = rows.filter((r) => r.material === '1 vencido').length;
   const rojo = rows.filter((r) => r.semaforo === 'rojo').length;
   const conSiniestro = requiereSiniestro(incForm.concepto);
+  const conceptos = tipos.length ? tipos.map((t) => t.descripcion) : CONCEPTOS;
 
   function abrirOperador() {
     setOpForm({ nombre: '', numero: '', error: '', guardando: false });
@@ -278,9 +330,107 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
     setModal({ modo: 'incidencia', operador });
   }
 
+  function abrirEdicion(operador: Operador) {
+    setEditForm({
+      telefono: operador.telefono || '',
+      contacto: operador.contacto || '',
+      parentesco: operador.parentesco || '',
+      error: '',
+      guardando: false
+    });
+    setModal({ modo: 'editar', operador });
+  }
+
+  async function abrirPrestamo(operador: Operador) {
+    setPrestamoForm({
+      fecha_prestamo: ahoraLocal().fecha,
+      condiciones_prestamo: '',
+      fecha_entrega: '',
+      condiciones_entrega: '',
+      estatus: 'Prestamo',
+      comentario: '',
+      error: '',
+      guardando: false
+    });
+    setPrestamos([]);
+    setCargandoPrestamo(true);
+    setModal({ modo: 'prestamo', operador });
+    try {
+      const pres = await dataService.getPrestamos(operador.id);
+      setPrestamos(pres);
+    } catch (err) {
+      setPrestamoForm((f) => ({ ...f, error: mensajeError(err) }));
+    } finally {
+      setCargandoPrestamo(false);
+    }
+  }
+
   function cerrar() {
-    if (opForm.guardando || incForm.guardando) return;
+    if (opForm.guardando || incForm.guardando || editForm.guardando || prestamoForm.guardando) return;
     setModal(null);
+  }
+
+  async function guardarEdicion(e: FormEvent) {
+    e.preventDefault();
+    if (modal?.modo !== 'editar') return;
+    setEditForm((f) => ({ ...f, error: '', guardando: true }));
+    try {
+      await dataService.actualizarOperador(modal.operador.id, {
+        telefono: editForm.telefono.trim(),
+        contacto: editForm.contacto.trim(),
+        parentesco: editForm.parentesco.trim()
+      });
+      await cargar();
+      setModal(null);
+      avisar('Datos del operador actualizados.');
+    } catch (err) {
+      setEditForm((f) => ({ ...f, error: mensajeError(err), guardando: false }));
+    }
+  }
+
+  async function guardarPrestamo(e: FormEvent) {
+    e.preventDefault();
+    if (modal?.modo !== 'prestamo') return;
+    if (!prestamoForm.condiciones_prestamo.trim()) {
+      setPrestamoForm((f) => ({ ...f, error: 'Captura las condiciones del préstamo.' }));
+      return;
+    }
+    setPrestamoForm((f) => ({ ...f, error: '', guardando: true }));
+    try {
+      await dataService.crearPrestamo({
+        operador: modal.operador.nombre,
+        no_empleado: modal.operador.id,
+        fecha_prestamo: prestamoForm.fecha_prestamo,
+        condiciones_prestamo: prestamoForm.condiciones_prestamo.trim(),
+        fecha_entrega: prestamoForm.fecha_entrega,
+        condiciones_entrega: prestamoForm.condiciones_entrega.trim(),
+        estatus: prestamoForm.estatus,
+        comentario: prestamoForm.comentario.trim()
+      });
+      const pres = await dataService.getPrestamos(modal.operador.id);
+      setPrestamos(pres);
+      setPrestamoForm((f) => ({
+        ...f,
+        fecha_prestamo: ahoraLocal().fecha,
+        condiciones_prestamo: '',
+        fecha_entrega: '',
+        condiciones_entrega: '',
+        estatus: 'Prestamo',
+        comentario: '',
+        guardando: false
+      }));
+      avisar('Préstamo de material registrado.');
+    } catch (err) {
+      const texto = mensajeError(err);
+      const permisosError = /permisos|42501/i.test(texto);
+      setPrestamoForm((f) => ({
+        ...f,
+        guardando: false,
+        error: permisosError
+          ? 'Supabase rechazó el préstamo por permisos. Ejecuta supabase/pasos/paso_07_prestamos.sql y paso_11_permisos_tablas.sql, y vuelve a intentar.'
+          : texto
+      }));
+    }
   }
 
   async function guardarOperador(e: FormEvent) {
@@ -323,7 +473,7 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
       await cargar();
       const detalle = resultado.errores
         ? resultado.primerCodigo === '42501'
-          ? 'Supabase rechazó el enlace por permisos. Ejecuta supabase/pasos/paso_38_permiso_incidencias.sql y vuelve a intentar.'
+          ? 'Supabase rechazó el enlace por permisos. Ejecuta supabase/pasos/paso_11_permisos_tablas.sql y vuelve a intentar.'
           : resultado.primerError
         : '';
       if (mostrarAviso) {
@@ -546,6 +696,7 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
             <option value="nombre">Nombre</option>
           </select>
         </label>
+        {permisos.puede_editar && (
         <div ref={menuOperadorRef} style={{ position: 'relative' }}>
           <button type="button" className="btn primary" onClick={() => setMenuOperador((v) => !v)} disabled={subiendo}>
             <Icon name="i-plus" />{subiendo ? 'Subiendo CSV…' : 'Nuevo operador'}
@@ -575,6 +726,7 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
           <input ref={archivoOperadores} type="file" accept=".csv,text/csv"
             style={{ display: 'none' }} onChange={importarOperadores} />
         </div>
+        )}
       </div>
 
       {resultadoImport && (
@@ -619,7 +771,16 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
             r.material ? 'Material: ' + r.material : ''
           ].filter(Boolean).join(' · ');
           return (
-            <article key={r.id} className="operator-card">
+            <article key={r.id} className="operator-card" role="button" tabIndex={0}
+              aria-label={'Abrir ficha 360 de ' + r.nombre}
+              onClick={() => onOpen(r.id)}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onOpen(r.id);
+                }
+              }}>
               <header className="operator-card__header">
                 <div className="operator-card__identity">
                   <div className="operator-card__avatar" aria-hidden="true">
@@ -635,18 +796,10 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
                 {badgeSem(r.semaforo)}
               </header>
 
-              <section className="operator-card__metrics" aria-label="Resumen actual del operador">
-                <div className="operator-card__metric-item">
-                  <strong className="operator-card__metric-value">{r.incidenciasMes}</strong>
-                  <span className="operator-card__metric-label">Inc. mes</span>
-                </div>
-                <div className="operator-card__metric-item">
-                  <strong className="operator-card__metric-value">{r.abiertas}</strong>
-                  <span className="operator-card__metric-label">Abiertas</span>
-                </div>
-              </section>
-
-              <section className="operator-card__contact" aria-label="Datos de contacto actuales">
+              <section className="operator-card__contact" aria-label="Resumen actual del operador">
+                <p className="operator-card__contact-line">
+                  Inc. mes: {r.incidenciasMes} · Abiertas: {r.abiertas}
+                </p>
                 <p className="operator-card__contact-line">
                   ID {r.id} · Última: {r.ultimaIncidencia || '—'}
                 </p>
@@ -654,15 +807,28 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
               </section>
 
               <footer className="operator-card__actions">
-                <button type="button" className="btn primary" onClick={() => onOpen(r.id)}>
-                  <span>Ver</span>
-                </button>
-                <button type="button" className="btn ghost"
-                  aria-label={'Nueva incidencia para ' + r.nombre}
-                  title="Registrar incidencia"
-                  onClick={() => abrirIncidencia(r)}>
-                  <span>Incidencia</span>
-                </button>
+                {permisos.puede_editar && (
+                  <>
+                    <button type="button" className="operator-card__action is-alert"
+                      aria-label={'Nueva incidencia para ' + r.nombre}
+                      title="Registrar incidencia"
+                      onClick={(e) => { e.stopPropagation(); abrirIncidencia(r); }}>
+                      <Icon name="i-alert" />
+                    </button>
+                    <button type="button" className="operator-card__action"
+                      aria-label={'Préstamo de material para ' + r.nombre}
+                      title="Préstamo de material"
+                      onClick={(e) => { e.stopPropagation(); void abrirPrestamo(r); }}>
+                      <Icon name="i-wrench" />
+                    </button>
+                    <button type="button" className="operator-card__action"
+                      aria-label={'Editar datos de ' + r.nombre}
+                      title="Editar datos del operador"
+                      onClick={(e) => { e.stopPropagation(); abrirEdicion(r); }}>
+                      <Icon name="i-edit" />
+                    </button>
+                  </>
+                )}
               </footer>
             </article>
           );
@@ -694,6 +860,147 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
               <button type="button" className="btn ghost" onClick={cerrar} disabled={opForm.guardando}>Cancelar</button>
               <button type="submit" className="btn primary" disabled={opForm.guardando}>
                 {opForm.guardando ? 'Guardando...' : 'Guardar'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {modal?.modo === 'editar' && (
+        <div className="modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) cerrar(); }}>
+          <form className="modal-card" onSubmit={guardarEdicion}>
+            <div className="modal-head">
+              <div>
+                <h3>Editar operador</h3>
+                <p>{modal.operador.nombre} · Numero de empleado {modal.operador.id}</p>
+              </div>
+              <button type="button" className="modal-close" aria-label="Cerrar" onClick={cerrar}>×</button>
+            </div>
+            <div className="modal-grid">
+              <div className="modal-field">
+                <label htmlFor="opTelefono">Teléfono</label>
+                <input id="opTelefono" type="tel" value={editForm.telefono}
+                  onChange={(e) => setEditForm((f) => ({ ...f, telefono: e.target.value, error: '' }))} />
+              </div>
+              <div className="modal-field">
+                <label htmlFor="opContacto">Contacto de emergencia</label>
+                <input id="opContacto" value={editForm.contacto}
+                  onChange={(e) => setEditForm((f) => ({ ...f, contacto: e.target.value, error: '' }))} />
+              </div>
+              <div className="modal-field">
+                <label htmlFor="opParentesco">Parentesco</label>
+                <input id="opParentesco" value={editForm.parentesco}
+                  onChange={(e) => setEditForm((f) => ({ ...f, parentesco: e.target.value, error: '' }))} />
+              </div>
+              {editForm.error && <div className="modal-error">{editForm.error}</div>}
+            </div>
+            <div className="modal-actions">
+              <button type="button" className="btn ghost" onClick={cerrar} disabled={editForm.guardando}>Cancelar</button>
+              <button type="submit" className="btn primary" disabled={editForm.guardando}>
+                {editForm.guardando ? 'Guardando...' : 'Guardar'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {modal?.modo === 'prestamo' && (
+        <div className="modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) cerrar(); }}>
+          <form className="modal-card" onSubmit={guardarPrestamo}>
+            <div className="modal-head">
+              <div>
+                <h3>Préstamo de material</h3>
+                <p>{modal.operador.nombre} · Numero de empleado {modal.operador.id}</p>
+              </div>
+              <button type="button" className="modal-close" aria-label="Cerrar" onClick={cerrar}>×</button>
+            </div>
+
+            <div className="modal-grid">
+              <div className="modal-field">
+                <label>Operador</label>
+                <input value={modal.operador.nombre} readOnly />
+              </div>
+              <div className="modal-field">
+                <label>No. Empleado</label>
+                <input value={modal.operador.id} readOnly />
+              </div>
+              <div className="modal-field">
+                <label htmlFor="prestamoFecha">Fecha del préstamo</label>
+                <input id="prestamoFecha" type="date" value={prestamoForm.fecha_prestamo}
+                  onChange={(e) => setPrestamoForm((f) => ({ ...f, fecha_prestamo: e.target.value, error: '' }))} />
+              </div>
+              <div className="modal-field">
+                <label htmlFor="prestamoFechaEntrega">Fecha de entrega</label>
+                <input id="prestamoFechaEntrega" type="date" value={prestamoForm.fecha_entrega}
+                  onChange={(e) => setPrestamoForm((f) => ({ ...f, fecha_entrega: e.target.value, error: '' }))} />
+              </div>
+              <div className="modal-field modal-full">
+                <label htmlFor="prestamoCondiciones">Condiciones del préstamo</label>
+                <textarea id="prestamoCondiciones" rows={2} value={prestamoForm.condiciones_prestamo}
+                  onChange={(e) => setPrestamoForm((f) => ({ ...f, condiciones_prestamo: e.target.value, error: '' }))} />
+              </div>
+              <div className="modal-field modal-full">
+                <label htmlFor="prestamoCondicionesEntrega">Condiciones de la entrega</label>
+                <textarea id="prestamoCondicionesEntrega" rows={2} value={prestamoForm.condiciones_entrega}
+                  onChange={(e) => setPrestamoForm((f) => ({ ...f, condiciones_entrega: e.target.value, error: '' }))} />
+              </div>
+              <div className="modal-field">
+                <label htmlFor="prestamoEstatus">Estatus</label>
+                <select id="prestamoEstatus" value={prestamoForm.estatus}
+                  onChange={(e) => setPrestamoForm((f) => ({ ...f, estatus: e.target.value as EstatusPrestamo, error: '' }))}>
+                  <option value="Prestamo">Prestamo</option>
+                  <option value="Entregado">Entregado</option>
+                  <option value="Reposicion">Reposicion</option>
+                </select>
+              </div>
+              <div className="modal-field modal-full">
+                <label htmlFor="prestamoComentario">Comentario</label>
+                <textarea id="prestamoComentario" rows={2} value={prestamoForm.comentario}
+                  onChange={(e) => setPrestamoForm((f) => ({ ...f, comentario: e.target.value, error: '' }))} />
+              </div>
+              {prestamoForm.error && <div className="modal-error">{prestamoForm.error}</div>}
+
+              <div className="modal-field modal-full">
+                <label>Préstamos registrados</label>
+                {prestamos.length > 0 ? (
+                  <div className="tbl-wrap">
+                    <table className="tbl">
+                      <thead>
+                        <tr>
+                          <th>Operador</th><th>No. Empleado</th><th>Fecha préstamo</th>
+                          <th>Condiciones del préstamo</th><th>Fecha entrega</th>
+                          <th>Condiciones de la entrega</th><th>Estatus</th><th>Comentario</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {prestamos.map((p) => (
+                          <tr key={p.id}>
+                            <td>{p.operador || '—'}</td>
+                            <td>{p.no_empleado || '—'}</td>
+                            <td>{p.fecha_prestamo || '—'}</td>
+                            <td>{p.condiciones_prestamo || '—'}</td>
+                            <td>{p.fecha_entrega || '—'}</td>
+                            <td>{p.condiciones_entrega || '—'}</td>
+                            <td>{p.estatus || '—'}</td>
+                            <td>{p.comentario || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <small style={{ color: 'var(--muted)' }}>
+                    {cargandoPrestamo ? 'Cargando préstamos...' : 'Sin préstamos registrados para este operador.'}
+                  </small>
+                )}
+              </div>
+            </div>
+
+            <div className="modal-actions">
+              <button type="button" className="btn ghost" onClick={cerrar} disabled={prestamoForm.guardando}>Cerrar</button>
+              <button type="submit" className="btn primary"
+                disabled={prestamoForm.guardando || cargandoPrestamo}>
+                {prestamoForm.guardando ? 'Guardando...' : 'Registrar préstamo'}
               </button>
             </div>
           </form>
@@ -743,7 +1050,7 @@ export default function BitacorasView({ onOpen }: { onOpen: (id: string, abrirFo
                     }));
                   }}>
                   <option value="">Selecciona un concepto</option>
-                  {CONCEPTOS.map((c) => <option key={c} value={c}>{c}</option>)}
+                  {conceptos.map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
               </div>
 

@@ -6,7 +6,9 @@ import { PieChart } from './charts';
 import { getSupabase } from '@/lib/auth';
 import { DATOS_CAMBIADOS, dataService } from '@/lib/dataService';
 import { claveOperador, indexarOperadores, resolverOperadorIncidencia } from '@/lib/vinculacion';
-import type { Incidencia, Operador, Rol, Seguimiento } from '@/lib/types';
+import type {
+  Incidencia, Operador, Permisos, PrestamoMaterial, Rol, Scorecard90, Seguimiento
+} from '@/lib/types';
 
 function normalizarTipo(tipo: string) {
   const t = (tipo || '').trim();
@@ -35,11 +37,28 @@ function remolquesDe(i: Incidencia) {
   return rs.length ? rs.join(', ') : 'Sin remolque';
 }
 
-export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = false }: {
-  id: string; rol: Rol; coordinador: string; abrirFormInicial?: boolean
+function pieDeScorecard(sc: Scorecard90 | null) {
+  if (!sc) return [];
+  return [
+    { label: 'Cám. tapada', value: sc.camara_tapada },
+    { label: 'Parada no autorizada', value: sc.paradas_no_aut },
+    { label: 'Desvío', value: sc.desvios },
+    { label: 'Percance', value: sc.percance },
+    { label: 'Robo consumado', value: sc.robo_consumado },
+    { label: 'Robo parcial', value: sc.robo_parcial },
+    { label: 'Cristalazo', value: sc.cristalazo },
+    { label: 'Volcadura', value: sc.volcadura },
+    { label: 'Vandalismo', value: sc.vandalismo }
+  ].filter((x) => x.value > 0);
+}
+
+export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = false, permisos }: {
+  id: string; rol: Rol; coordinador: string; abrirFormInicial?: boolean; permisos: Permisos;
 }) {
   const [op, setOp] = useState<Operador | null>(null);
   const [incidencias, setIncidencias] = useState<Incidencia[]>([]);
+  const [prestamos, setPrestamos] = useState<PrestamoMaterial[]>([]);
+  const [scorecard, setScorecard] = useState<Scorecard90 | null>(null);
   const [perfiles, setPerfiles] = useState<Record<string, string>>({});
   const [abrirForm, setAbrirForm] = useState(abrirFormInicial);
   const [cerrarId, setCerrarId] = useState('');
@@ -77,6 +96,19 @@ export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = 
       ? incs.filter((i) => resolverOperadorIncidencia(i, indice)?.id === elegido.id)
       : []);
     setPerfiles(mapaPerfiles);
+
+    if (elegido) {
+      const [pres, score] = await Promise.all([
+        dataService.getPrestamos(elegido.id).catch(() => [] as PrestamoMaterial[]),
+        dataService.getScorecard(elegido.id).catch(() => null)
+      ]);
+      if (!vivo()) return;
+      setPrestamos(pres);
+      setScorecard(score);
+    } else {
+      setPrestamos([]);
+      setScorecard(null);
+    }
   }, [id]);
 
   useEffect(() => {
@@ -103,6 +135,13 @@ export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = 
       .sort((a, b) => b.value - a.value || a.label.localeCompare(b.label));
     return { total90: rec.length, pie };
   }, [incidencias]);
+
+  const pie = useMemo(() => {
+    const desdeVista = pieDeScorecard(scorecard);
+    return desdeVista.length ? desdeVista : score.pie;
+  }, [scorecard, score.pie]);
+
+  const total90 = scorecard ? scorecard.total_90 : score.total90;
 
   const incidenciasRecientes = useMemo(() => (
     [...incidencias].sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime())
@@ -198,9 +237,11 @@ export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = 
               <button className="btn ghost" onClick={() => window.alert('Llamar al operador: ' + op.telefono)}>
                 <Icon name="i-user" />Llamar
               </button>
-              <button className="btn primary" onClick={() => setAbrirForm(!abrirForm)}>
-                <Icon name="i-plus" />Nuevo seguimiento
-              </button>
+              {permisos.puede_editar && (
+                <button className="btn primary" onClick={() => setAbrirForm(!abrirForm)}>
+                  <Icon name="i-plus" />Nuevo seguimiento
+                </button>
+              )}
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10, marginTop: 14 }}>
               <div className="kpi"><small>Teléfono</small><b style={{ fontSize: 16 }}>{op.telefono || '—'}</b></div>
@@ -208,18 +249,18 @@ export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = 
               <div className="kpi"><small>Parentesco</small><b style={{ fontSize: 16 }}>{op.parentesco || '—'}</b></div>
               <div className="kpi"><small>Base</small><b style={{ fontSize: 16 }}>{op.base || '—'}</b></div>
               <div className="kpi"><small>Incidencias mes</small><b>{op.incidenciasMes}</b></div>
-              <div className="kpi"><small>Incidencias 90 días</small><b>{score.total90}</b></div>
+              <div className="kpi"><small>Incidencias 90 días</small><b>{total90}</b></div>
             </div>
           </div>
 
           <div style={{ minWidth: 0 }}>
             <h3 style={{ marginBottom: 10 }}>Scorecard de 90 días</h3>
-            <PieChart items={score.pie} titulo="Scorecard de 90 días" />
+            <PieChart items={pie} titulo="Scorecard de 90 días" />
           </div>
         </div>
       </div>
 
-      {abrirForm && (
+      {abrirForm && permisos.puede_editar && (
         <form className="card" style={{ marginBottom: 14 }} onSubmit={guardar}>
           <h3>Nuevo seguimiento (solo se agrega)</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 10 }}>
@@ -251,11 +292,31 @@ export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = 
 
       <div className="card" style={{ marginBottom: 14 }}>
         <h3>Préstamo de material</h3>
-        <div className="tbl-wrap"><table className="tbl">
-          <thead><tr><th>Material</th><th>Entrega</th><th>Compromiso</th><th>Devolución</th><th>Estatus</th></tr></thead>
-          <tbody><tr><td>Manivela</td><td>15/10/2026</td><td>20/11/2026</td><td>20/11/2026</td>
-            <td><span className={op.material === 'Al corriente' ? 'badge g' : 'badge r'}>{op.material}</span></td></tr></tbody>
-        </table></div>
+        {prestamos.length > 0 ? (
+          <div className="tbl-wrap"><table className="tbl">
+            <thead><tr>
+              <th>Operador</th><th>No. Empleado</th><th>Fecha del préstamo</th>
+              <th>Condiciones del préstamo</th><th>Fecha de entrega</th>
+              <th>Condiciones de la entrega</th><th>Estatus</th><th>Comentario</th>
+            </tr></thead>
+            <tbody>
+              {prestamos.map((p) => (
+                <tr key={p.id}>
+                  <td>{p.operador || '—'}</td>
+                  <td>{p.no_empleado || '—'}</td>
+                  <td>{p.fecha_prestamo || '—'}</td>
+                  <td>{p.condiciones_prestamo || '—'}</td>
+                  <td>{p.fecha_entrega || '—'}</td>
+                  <td>{p.condiciones_entrega || '—'}</td>
+                  <td><span className={p.estatus === 'Entregado' ? 'badge g' : p.estatus === 'Reposicion' ? 'badge r' : 'badge a'}>{p.estatus}</span></td>
+                  <td>{p.comentario || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        ) : (
+          <div className="empty">Sin préstamos registrados para este operador.</div>
+        )}
       </div>
 
       <div className="card">
@@ -283,7 +344,7 @@ export default function Ficha360View({ id, rol, coordinador, abrirFormInicial = 
                   <span>{(inc.comentarios || '').trim() || '—'}</span>
                 </div>
 
-                {(inc.estatus === 'abierta' || faltanDatosSiniestro) && (
+                {(inc.estatus === 'abierta' || faltanDatosSiniestro) && permisos.puede_editar && (
                   <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                     {inc.estatus === 'abierta' && (
                       <button className="btn ghost" type="button" onClick={() => setCerrarId(inc.id)}>

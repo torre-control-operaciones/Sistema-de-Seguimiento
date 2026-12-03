@@ -6,9 +6,9 @@ import { aCSV, dataService, type TablaCSV, type TablaImportable } from '@/lib/da
 import type { Rol } from '@/lib/types';
 
 const IMPORTABLES: { value: TablaImportable; label: string }[] = [
-  { value: 'incidencias', label: 'Incidencias (reportes de la casa de seguridad)' },
-  { value: 'eventos_velocidad', label: 'Eventos de velocidad' },
-  { value: 'alertas_proveedor', label: 'Alertas del proveedor' }
+  { value: 'imp_incidencias', label: 'Incidencias (reportes de la casa de seguridad)' },
+  { value: 'imp_estadias', label: 'Estadías' },
+  { value: 'imp_unidades', label: 'Unidades' }
 ];
 
 function diasDesde(iso: string | null): number | null {
@@ -36,7 +36,7 @@ export default function RespaldoView({ rol }: { rol: Rol }) {
   const [tablas, setTablas] = useState<TablaCSV[]>([]);
   const [ultimo, setUltimo] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
-  const [destino, setDestino] = useState<TablaImportable>('incidencias');
+  const [destino, setDestino] = useState<TablaImportable>('imp_incidencias');
   const [texto, setTexto] = useState('');
   const [ocupado, setOcupado] = useState(false);
 
@@ -73,8 +73,8 @@ export default function RespaldoView({ rol }: { rol: Rol }) {
     setOcupado(true);
     setMsg('');
     try {
-      const r = await dataService.importarCSV(destino, texto);
-      setMsg(`Importación terminada: ${r.insertados} nuevos, ${r.ignorados} duplicados omitidos por ID_Externo.`);
+      const r = await dataService.importarCarga(destino, texto);
+      setMsg(`Importación terminada: ${r.insertados} fila(s) insertadas, ${r.ignorados} omitidas.`);
       setTexto('');
       const t = await dataService.exportarTablas();
       setTablas(t);
@@ -141,7 +141,7 @@ export default function RespaldoView({ rol }: { rol: Rol }) {
       <div className="card">
         <h3>Importar reportes de la casa de seguridad</h3>
         <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 10 }}>
-          Los registros se insertan por lotes. El <b>ID_Externo</b> único evita duplicados; los registros existentes no se modifican.
+          El archivo cae directo en la misma tabla que usa la app. En <b>Unidades</b> se actualiza por <b>ID ECO</b> y se ignoran las filas sin ese dato; en <b>Incidencias</b> y <b>Estadías</b> se agregan filas.
         </p>
         <div style={{ display: 'flex', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
           <label className="field" style={{ minWidth: 260 }}>
@@ -156,7 +156,7 @@ export default function RespaldoView({ rol }: { rol: Rol }) {
         <textarea
           value={texto}
           onChange={(e) => setTexto(e.target.value)}
-          placeholder={'ID_Externo,fecha,tipo,operador,unidad,region,lat,lng\nEXT-9001,2026-11-20,Robo parcial,Juan Pérez,T-1010,Centro,19.30,-99.10'}
+          placeholder={'OPERADOR,NO. EMPLEADO,FECHA,HORA,INCIDENCIA,UNIDAD\nJUAN PEREZ,0412,2026-11-20,08:30,Robo parcial,T-1010'}
           rows={6}
           style={{
             width: '100%', padding: 12, borderRadius: 'var(--r-md)', border: '1px solid var(--line)',

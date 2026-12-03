@@ -8,6 +8,7 @@ import Ficha360View from './Ficha360View';
 import UnidadesView from './UnidadesView';
 import RespaldoView from './RespaldoView';
 import NuevaIncidenciaView from './NuevaIncidenciaView';
+import AdminView from './AdminView';
 import {
   DashboardCamaras, DashboardEstadias, DashboardIncidencias,
   DashboardProveedor, DashboardVelocidad
@@ -21,16 +22,20 @@ const VIEWS: Record<string, { t: string; s: string; l: string }> = {
   'nueva-incidencia': { t: 'Nueva incidencia', s: 'Captura del reporte recibido', l: 'Incidencias' },
   unidades: { t: 'Unidades', s: 'Datos de la unidad', l: 'Unidades' },
   respaldo: { t: 'Respaldo', s: 'Exportación e importación de CSV', l: 'Respaldo' },
+  admin: { t: 'Usuarios y permisos', s: 'Alta, baja, regiones y formularios', l: 'Administración' },
   'd-incidencias': { t: 'Dashboard · Incidencias', s: 'Métricas de incidencias', l: 'Incidencias' },
-  'd-camaras': { t: 'Dashboard · Cámaras', s: 'Visibilidad de cámaras', l: 'Cámaras' },
-  'd-velocidad': { t: 'Dashboard · Velocidad', s: 'Eventos de velocidad', l: 'Velocidad' },
-  'd-estadias': { t: 'Dashboard · Estadías', s: 'En proceso de implementación', l: 'Estadías' },
-  'd-proveedor': { t: 'Dashboard · Proveedor', s: 'Evaluación de la casa de seguridad', l: 'Proveedor' }
+  'd-camaras': { t: 'Dashboard · Cámaras', s: 'Sin tabla disponible', l: 'Cámaras' },
+  'd-velocidad': { t: 'Dashboard · Velocidad', s: 'Sin tabla disponible', l: 'Velocidad' },
+  'd-estadias': { t: 'Dashboard · Estadías', s: 'Autorizadas y no autorizadas', l: 'Estadías' },
+  'd-proveedor': { t: 'Dashboard · Proveedor', s: 'Sin tabla disponible', l: 'Proveedor' }
 };
 
 const ROLES: Record<string, string> = {
-  coordinador: 'Coordinación',
-  gerencia: 'Gerencia'
+  coordinador: 'Coordinación de Seguridad',
+  jefe: 'Jefe de Seguridad',
+  desarrollador: 'Desarrollador',
+  gerencia: 'Gerencia',
+  supervisor: 'Supervisor'
 };
 
 const SUB = [
@@ -42,21 +47,31 @@ const SUB = [
 ];
 
 function Vista({
-  view, fichaId, rol, coordinador, usuario, abrirForm, onOpen, onListo
+  view, fichaId, usuario, abrirForm, onOpen, onListo
 }: {
-  view: string; fichaId: string; rol: AuthUser['rol']; coordinador: string; usuario: AuthUser; abrirForm: boolean;
+  view: string; fichaId: string; usuario: AuthUser; abrirForm: boolean;
   onOpen: (id: string, abrirForm?: boolean) => void; onListo: () => void;
 }) {
   switch (view) {
-    case 'bitacoras': return <BitacorasView onOpen={onOpen} />;
-    case 'ficha': return <Ficha360View id={fichaId} rol={rol} coordinador={coordinador} abrirFormInicial={abrirForm} />;
-    case 'nueva-incidencia': return <NuevaIncidenciaView rol={rol} onListo={onListo} />;
-    case 'unidades': return <UnidadesView rol={rol} usuario={{ email: usuario.username, id: usuario.id }} />;
-    case 'respaldo': return <RespaldoView rol={rol} />;
-    case 'd-incidencias': return <DashboardIncidencias />;
+    case 'bitacoras': return <BitacorasView onOpen={onOpen} permisos={usuario} />;
+    case 'ficha': return <Ficha360View id={fichaId} rol={usuario.rol} coordinador={usuario.nombre} abrirFormInicial={abrirForm} permisos={usuario} />;
+    case 'nueva-incidencia':
+      return usuario.puede_editar
+        ? <NuevaIncidenciaView rol={usuario.rol} onListo={onListo} />
+        : <div className="empty">Tu perfil es de solo lectura.</div>;
+    case 'unidades': return <UnidadesView rol={usuario.rol} usuario={{ email: usuario.username, id: usuario.id }} puedeEditar={usuario.puede_editar} />;
+    case 'respaldo':
+      return usuario.puede_respaldar
+        ? <RespaldoView rol={usuario.rol} />
+        : <div className="empty">Solo el perfil autorizado puede realizar respaldos.</div>;
+    case 'admin':
+      return usuario.puede_administrar
+        ? <AdminView usuario={usuario} />
+        : <div className="empty">Acceso reservado al administrador.</div>;
+    case 'd-incidencias': return <DashboardIncidencias puedeEditar={usuario.puede_editar} />;
     case 'd-camaras': return <DashboardCamaras />;
     case 'd-velocidad': return <DashboardVelocidad />;
-    case 'd-estadias': return <DashboardEstadias />;
+    case 'd-estadias': return <DashboardEstadias puedeEditar={usuario.puede_editar} />;
     case 'd-proveedor': return <DashboardProveedor />;
     default: return <div className="empty">Pantalla no disponible.</div>;
   }
@@ -192,10 +207,18 @@ export default function Shell({ initialView = 'bitacoras' }: { initialView?: str
                 onClick={() => go('unidades')}>
                 <Icon name="i-truck" /><span className="lbl">Unidades</span>
               </li>
-              <li className={'nav-item' + (view === 'respaldo' ? ' active' : '')} data-view="respaldo"
-                onClick={() => go('respaldo')}>
-                <Icon name="i-share" /><span className="lbl">Respaldo</span>
-              </li>
+              {user.puede_respaldar && (
+                <li className={'nav-item' + (view === 'respaldo' ? ' active' : '')} data-view="respaldo"
+                  onClick={() => go('respaldo')}>
+                  <Icon name="i-share" /><span className="lbl">Respaldo</span>
+                </li>
+              )}
+              {user.puede_administrar && (
+                <li className={'nav-item' + (view === 'admin' ? ' active' : '')} data-view="admin"
+                  onClick={() => go('admin')}>
+                  <Icon name="i-lock" /><span className="lbl">Usuarios</span>
+                </li>
+              )}
               <li className={'nav-item' + (dashOpen ? ' open' : '')} id="dashParent"
                 onClick={() => setDashOpen(!dashOpen)}>
                 <Icon name="i-chart" /><span className="lbl">Dashboard</span>
@@ -242,21 +265,27 @@ export default function Shell({ initialView = 'bitacoras' }: { initialView?: str
 
           <section className="panel">
             <div className="quick" aria-label="Acciones rápidas">
-              <button className="main" id="qNew" aria-label="Nueva incidencia"
-                onClick={() => go('nueva-incidencia')}>
-                <Icon name="i-folder" />
-              </button>
-              <button className="q" id="qAdd" aria-label="Nuevo seguimiento"
-                onClick={() => abrirFicha('', true)}>
-                <Icon name="i-plus" />
-              </button>
+              {user.puede_editar && (
+                <button className="main" id="qNew" aria-label="Nueva incidencia"
+                  onClick={() => go('nueva-incidencia')}>
+                  <Icon name="i-folder" />
+                </button>
+              )}
+              {user.puede_editar && (
+                <button className="q" id="qAdd" aria-label="Nuevo seguimiento"
+                  onClick={() => abrirFicha('', true)}>
+                  <Icon name="i-plus" />
+                </button>
+              )}
               <button className="q" id="qFilter" aria-label="Filtros" onClick={() => avisar('Filtros: próximamente')}>
                 <Icon name="i-target" />
               </button>
-              <button className="q" id="qExport" aria-label="Exportar"
-                onClick={() => go('respaldo')}>
-                <Icon name="i-share" />
-              </button>
+              {user.puede_respaldar && (
+                <button className="q" id="qExport" aria-label="Exportar"
+                  onClick={() => go('respaldo')}>
+                  <Icon name="i-share" />
+                </button>
+              )}
               <div className="vlabel" id="vlabel">{v.l}</div>
             </div>
 
@@ -267,10 +296,10 @@ export default function Shell({ initialView = 'bitacoras' }: { initialView?: str
                 </button>
                 <div><h1 id="vtitle">{v.t}</h1><p id="vsub">{v.s}</p></div>
                 <span className="grow" />
-                <span className="chip on">30 días</span><span className="chip">Región: Todas</span>
+                <span className="chip on">30 días</span><span className="chip">Región: {(user.regiones && user.regiones.length ? user.regiones : [user.region]).join(', ')}</span>
               </div>
               <div id="view">
-                <Vista view={view} fichaId={fichaId} rol={user.rol} coordinador={user.nombre} usuario={user}
+                <Vista view={view} fichaId={fichaId} usuario={user}
                   abrirForm={abrirForm} onOpen={abrirFicha} onListo={() => go('bitacoras')} />
               </div>
             </div>

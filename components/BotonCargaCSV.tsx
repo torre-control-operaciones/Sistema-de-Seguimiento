@@ -5,10 +5,9 @@ import { Icon } from './Icons';
 import { dataService, type TablaCarga } from '@/lib/dataService';
 
 const AYUDA: Record<TablaCarga, string> = {
-  imp_camaras: 'CSV de cámaras',
   imp_incidencias: 'CSV de incidencias',
   imp_estadias: 'CSV de estadías',
-  eventos_velocidad: 'CSV de velocidades'
+  imp_unidades: 'CSV de unidades'
 };
 
 /**
@@ -17,10 +16,12 @@ const AYUDA: Record<TablaCarga, string> = {
  */
 export default function BotonCargaCSV({
   tabla,
-  etiqueta
+  etiqueta,
+  puedeEditar = true
 }: {
   tabla: TablaCarga;
   etiqueta?: string;
+  puedeEditar?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [ocupado, setOcupado] = useState(false);
@@ -46,6 +47,8 @@ export default function BotonCargaCSV({
       if (inputRef.current) inputRef.current.value = '';
     }
   }
+
+  if (!puedeEditar) return null;
 
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
