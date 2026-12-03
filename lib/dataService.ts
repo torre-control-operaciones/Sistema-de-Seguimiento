@@ -4,8 +4,8 @@ import {
   demoSeguimientos, demoUnidades, demoVelocidades
 } from './demoData';
 import type {
-  Camara, EventoVelocidad, Incidencia, NuevoSeguimiento, Operador,
-  ParametroProveedor, Seguimiento, Unidad
+  Camara, EventoVelocidad, Incidencia, Material, NuevoSeguimiento, Operador,
+  ParametroProveedor, PrestamoMaterial, Seguimiento, Unidad
 } from './types';
 import type { ResultadoVinculacion, VinculacionIncidencia } from './vinculacion';
 
@@ -18,6 +18,33 @@ export type Fila = Record<string, unknown>;
 export type TablaImportable = 'incidencias' | 'eventos_velocidad' | 'alertas_proveedor';
 export interface TablaCSV { nombre: string; filas: Fila[] }
 export interface ResultadoImportacion { insertados: number; ignorados: number }
+
+/** Tablas que se pueden cargar directo desde los dashboards con un CSV. */
+export type TablaCarga = 'imp_camaras' | 'imp_incidencias' | 'imp_estadias' | 'eventos_velocidad';
+
+/** Columnas reales de las tablas de importación (se comparan sin acentos ni mayúsculas). */
+const COLUMNAS_IMP: Record<Exclude<TablaCarga, 'eventos_velocidad'>, string[]> = {
+  imp_incidencias: [
+    'OPERADOR', 'NO. EMPLEADO', 'FECHA', 'HORA', 'INCIDENCIA', 'UNIDAD',
+    'REMOLQUE 1', 'REMOLQUE 2', 'UBICACION', 'COORDENADAS', 'TIPO DE CONTACTO',
+    'REPORTANTE', '¿OP CONTESTO?', 'COMENTARIOS', 'NO. DE SINIESTRO', 'AJUSTADOR',
+    'RESPONSABILIDAD', 'CARGO A CUENTA DE'
+  ],
+  imp_camaras: [
+    ' Unidad', 'Unidad', 'Conductor principal',
+    'Visibilidad S40 (27 sep – 3 oct)', 'Visibilidad S41 (4 oct – 10 oct)',
+    'Visibilidad S42 (11 oct – 17 oct)', 'Visibilidad S43 (18 oct – 24 oct)',
+    'Visibilidad S44  (25 oct – 31 oct)', 'Visibilidad S45  (1 nov – 7 nov)',
+    'Visibilidad S46 (8 nov – 14 nov)', 'Visibilidad S47 (15 nov – 21 nov)',
+    '% Visibilidad', 'visibilidad_s40', 'visibilidad_s41', 'visibilidad_s42',
+    'visibilidad_s43', 'visibilidad_s44', 'visibilidad_s45', 'visibilidad_s46',
+    'visibilidad_s47'
+  ],
+  imp_estadias: [
+    'Fecha', 'Unidad', 'Operador principal', 'Autorizadas', '% Autorizadas',
+    'No Autorizadas', '% No Autorizadas', 'Total'
+  ]
+};
 
 /** Datos que se capturan desde el modal de incidencias de Bitácoras. */
 export interface DatosNuevaIncidencia {
@@ -53,6 +80,13 @@ export interface DataService {
   getVelocidades(desde?: string, hasta?: string): Promise<EventoVelocidad[]>;
   getParametrosProveedor(mes?: string, region?: string, conAnterior?: boolean): Promise<ParametroProveedor[]>;
   crearOperador(datos: { id: string; nombre: string }): Promise<Operador>;
+  actualizarOperador(id: string, datos: { telefono: string; contacto: string; parentesco: string }): Promise<void>;
+  getMateriales(): Promise<Material[]>;
+  getPrestamos(idOperador: string): Promise<PrestamoMaterial[]>;
+  crearPrestamo(datos: {
+    id_operador: string; id_material: string; entrega: string;
+    compromiso: string; estatus: string;
+  }): Promise<void>;
   crearIncidencia(datos: DatosNuevaIncidencia): Promise<Incidencia>;
   guardarSeguimiento(s: NuevoSeguimiento): Promise<Seguimiento>;
   cerrarIncidencia(id: string, causa: string, accion: string, validacion: string): Promise<void>;
@@ -61,6 +95,7 @@ export interface DataService {
   guardarFotoUnidad(id: string, dataUrl: string): Promise<void>;
   exportarTablas(): Promise<TablaCSV[]>;
   importarCSV(tabla: TablaImportable, texto: string): Promise<ResultadoImportacion>;
+  importarCarga(tabla: TablaCarga, texto: string): Promise<ResultadoImportacion>;
   ultimoRespaldo(): Promise<string | null>;
   registrarRespaldo(): Promise<string>;
 }
@@ -209,6 +244,32 @@ export function parsearCSV(texto: string): Fila[] {
     });
 }
 
+/** Normaliza encabezados para comparar columnas reales sin acentos ni mayúsculas. */
+function claveColumna(s: string) {
+  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim();
+}
+
+/** Convierte un CSV en filas con los nombres exactos de columnas de la tabla destino. */
+function prepararFilasImportacion(tabla: Exclude<TablaCarga, 'eventos_velocidad'>, texto: string): Fila[] {
+  const [cabecera, ...resto] = leerFilasCSV(texto);
+  if (!cabecera) return [];
+  const columnas = COLUMNAS_IMP[tabla];
+  const destinos = cabecera.map((h) => {
+    const clave = claveColumna(h);
+    return columnas.find((c) => claveColumna(c) === clave) || '';
+  });
+  return resto
+    .filter((r) => r.some((v) => String(v).trim() !== ''))
+    .map((r) => {
+      const out: Fila = {};
+      destinos.forEach((col, i) => {
+        if (col) out[col] = r[i] ?? '';
+      });
+      return out;
+    });
+}
+
 export function aCSV(filas: Fila[]): string {
   if (filas.length === 0) return '';
   const cols = Array.from(new Set(filas.flatMap((f) => Object.keys(f))));
@@ -324,14 +385,19 @@ function prepararFila(tabla: TablaImportable, f: Fila): Fila {
     };
   }
   if (tabla === 'eventos_velocidad') {
+    const operador = String(f.operador || '').trim();
+    const unidad = String(f.unidad || '').trim();
+    const fecha = fechaValida(f.fecha) || new Date().toISOString();
+    const tipo = String(f.tipo || 'No especificado').trim();
+    const velocidad = numeroValido(f.velocidad_max ?? f.velocidad);
     return {
-      id_externo: idExterno,
+      id_externo: idExterno || 'VEL-' + firma([operador, fecha, tipo, unidad, velocidad].join('|')),
       id_operador: String(f.id_operador || '').trim() || null,
-      operador: String(f.operador || '').trim(),
-      unidad: String(f.unidad || '').trim(),
-      fecha: fechaValida(f.fecha) || new Date().toISOString(),
-      tipo: String(f.tipo || 'No especificado').trim(),
-      velocidad_max: numeroValido(f.velocidad_max ?? f.velocidad),
+      operador,
+      unidad,
+      fecha,
+      tipo,
+      velocidad_max: velocidad,
       lat: numeroValido(f.lat),
       lng: numeroValido(f.lng),
       region: String(f.region || 'Todas').trim()
@@ -354,6 +420,22 @@ const demoCatalogos: TablaCSV[] = [
   { nombre: 'cat_corredores', filas: ['Puebla–Orizaba', 'Bajío', 'Acceso Edomex', 'Norte', 'Pacífico', 'Sur'].map((descripcion) => ({ codigo: descripcion, descripcion })) },
   { nombre: 'cat_parametros', filas: demoParametrosProveedor.map((p) => ({ ...p })) }
 ];
+
+const demoMateriales: Material[] = [
+  { id: 'MAN-01', descripcion: 'Manivela', estatus: 'Disponible' },
+  { id: 'REF-01', descripcion: 'Refacción', estatus: 'Disponible' },
+  { id: 'EXT-01', descripcion: 'Extintor', estatus: 'Disponible' }
+];
+
+const demoPrestamos: PrestamoMaterial[] = demoOperadores.slice(0, 3).map((o, i) => ({
+  id: 'PREST-' + (i + 1),
+  id_operador: o.id,
+  id_material: 'MAN-01',
+  entrega: '2026-10-15',
+  compromiso: '2026-11-20',
+  devolucion: i === 2 ? null : '2026-11-20',
+  estatus: i === 2 ? 'Vencido' : 'Devuelto'
+}));
 
 function factorRegion(region: string): number {
   return ({ Centro: 1, Bajío: 0.96, Norte: 1.03, Pacífico: 0.92, Sur: 0.98 } as Record<string, number>)[region] || 1;
@@ -415,6 +497,32 @@ class DemoDataService implements DataService {
     };
     demoOperadores.unshift(op);
     return op;
+  }
+
+  async actualizarOperador(id: string, datos: { telefono: string; contacto: string; parentesco: string }) {
+    const op = demoOperadores.find((o) => o.id === id);
+    if (!op) throw new Error('No se encontro el operador.');
+    op.telefono = datos.telefono;
+    op.contacto = datos.contacto;
+    op.parentesco = datos.parentesco;
+  }
+  async getMateriales() { return demoMateriales.map((m) => ({ ...m })); }
+  async getPrestamos(idOperador: string) {
+    return demoPrestamos.filter((p) => p.id_operador === idOperador).map((p) => ({ ...p }));
+  }
+  async crearPrestamo(datos: {
+    id_operador: string; id_material: string; entrega: string;
+    compromiso: string; estatus: string;
+  }) {
+    demoPrestamos.unshift({
+      id: 'PREST-LOCAL-' + (demoPrestamos.length + 1),
+      id_operador: datos.id_operador,
+      id_material: datos.id_material,
+      entrega: datos.entrega,
+      compromiso: datos.compromiso,
+      devolucion: null,
+      estatus: datos.estatus
+    });
   }
 
   async crearIncidencia(datos: DatosNuevaIncidencia) {
@@ -481,8 +589,8 @@ class DemoDataService implements DataService {
       { nombre: 'incidencias', filas: demoIncidencias.map((x) => ({ ...x })) },
       { nombre: 'seguimientos', filas: demoSeguimientos.map((x) => ({ ...x })) },
       { nombre: 'alertas_proveedor', filas: demoAlertas.map((x) => ({ ...x })) },
-      { nombre: 'material', filas: [{ id: 'MAN-01', descripcion: 'Manivela' }, { id: 'REF-01', descripcion: 'Refacción' }, { id: 'EXT-01', descripcion: 'Extintor' }] },
-      { nombre: 'prestamos_material', filas: demoOperadores.slice(0, 3).map((o, i) => ({ id_operador: o.id, id_material: 'MAN-01', entrega: '2026-10-15', compromiso: '2026-11-20', devolucion: i === 2 ? null : '2026-11-20', estatus: i === 2 ? 'Vencido' : 'Devuelto' })) },
+      { nombre: 'material', filas: demoMateriales.map((m) => ({ ...m })) },
+      { nombre: 'prestamos_material', filas: demoPrestamos.map((p) => ({ ...p })) },
       ...demoCatalogos.map((t) => ({ nombre: t.nombre, filas: t.filas.map((f) => ({ ...f })) })),
       { nombre: 'evaluacion_proveedor', filas: parametrosDemo(new Date().toISOString().slice(0, 7) + '-01', 'Todas').map((p) => ({ mes: p.region ? new Date().toISOString().slice(0, 7) + '-01' : '', parametro_codigo: p.codigo, resultado: p.resultado })) },
       { nombre: 'auditoria', filas: [{ tabla: 'incidencias', accion: 'INSERT', registro_id: demoIncidencias[0]?.id || '', creado_en: new Date().toISOString() }] }
@@ -554,6 +662,15 @@ class DemoDataService implements DataService {
       validas.forEach((f) => demoAlertas.push(f));
     }
     return { insertados: validas.length, ignorados };
+  }
+  async importarCarga(tabla: TablaCarga, texto: string) {
+    if (tabla === 'eventos_velocidad') {
+      const filas = parsearCSV(texto).map((f) => prepararFila('eventos_velocidad', f));
+      const validas = filas.filter((f) => String(f.id_externo || '') !== '');
+      return { insertados: validas.length, ignorados: filas.length - validas.length };
+    }
+    const filas = prepararFilasImportacion(tabla, texto);
+    return { insertados: filas.length, ignorados: 0 };
   }
   async ultimoRespaldo() { return leerRespaldo(); }
   async registrarRespaldo() { return escribirRespaldo(); }
@@ -673,6 +790,37 @@ class SupabaseDataService implements DataService {
       parentesco: '',
       base: ''
     } satisfies Operador;
+  }
+
+  async actualizarOperador(id: string, datos: { telefono: string; contacto: string; parentesco: string }) {
+    const { error } = await this.sb()
+      .from('operadores')
+      .update({
+        telefono: datos.telefono,
+        contacto: datos.contacto,
+        parentesco: datos.parentesco
+      } as never)
+      .eq('id', id);
+    if (error) throw error;
+  }
+  async getMateriales() {
+    return (await this.paginar('material')) as unknown as Material[];
+  }
+  async getPrestamos(idOperador: string) {
+    const { data, error } = await this.sb()
+      .from('prestamos_material')
+      .select('*')
+      .eq('id_operador', idOperador)
+      .order('entrega', { ascending: false });
+    if (error) throw error;
+    return (data || []) as unknown as PrestamoMaterial[];
+  }
+  async crearPrestamo(datos: {
+    id_operador: string; id_material: string; entrega: string;
+    compromiso: string; estatus: string;
+  }) {
+    const { error } = await this.sb().from('prestamos_material').insert(datos as never);
+    if (error) throw error;
   }
 
   async crearIncidencia(datos: DatosNuevaIncidencia) {
@@ -844,6 +992,32 @@ class SupabaseDataService implements DataService {
     }
     return { insertados: validas.length, ignorados };
   }
+  async importarCarga(tabla: TablaCarga, texto: string) {
+    if (tabla === 'eventos_velocidad') {
+      const filas = parsearCSV(texto).map((f) => prepararFila('eventos_velocidad', f));
+      const vistos = new Set<string>();
+      const validas: Fila[] = [];
+      let ignorados = 0;
+      filas.forEach((f) => {
+        const ext = String(f.id_externo || '');
+        if (!ext || vistos.has(ext)) { ignorados += 1; return; }
+        vistos.add(ext);
+        validas.push(f);
+      });
+      if (validas.length > 0) {
+        const { error } = await this.sb().from('eventos_velocidad')
+          .upsert(validas as never, { onConflict: 'id_externo', ignoreDuplicates: true });
+        if (error) throw error;
+      }
+      return { insertados: validas.length, ignorados };
+    }
+    const filas = prepararFilasImportacion(tabla, texto);
+    if (filas.length > 0) {
+      const { error } = await this.sb().from(tabla).insert(filas as never);
+      if (error) throw error;
+    }
+    return { insertados: filas.length, ignorados: 0 };
+  }
   async ultimoRespaldo() { return leerRespaldo(); }
   async registrarRespaldo() { return escribirRespaldo(); }
 }
@@ -860,6 +1034,10 @@ export const dataService: DataService = {
   getVelocidades: (desde, hasta) => medir('Velocidades', () => impl.getVelocidades(desde, hasta)),
   getParametrosProveedor: (mes, region, conAnterior) => medir('Proveedor', () => impl.getParametrosProveedor(mes, region, conAnterior)),
   crearOperador: (datos) => mutar('Nuevo operador', 'operadores', () => impl.crearOperador(datos)),
+  actualizarOperador: (id, datos) => mutar('Editar operador', 'operadores', () => impl.actualizarOperador(id, datos)),
+  getMateriales: () => medir('Materiales', () => impl.getMateriales()),
+  getPrestamos: (idOperador) => medir('Prestamos', () => impl.getPrestamos(idOperador)),
+  crearPrestamo: (datos) => mutar('Prestamo material', 'prestamos_material', () => impl.crearPrestamo(datos)),
   crearIncidencia: (datos) => mutar('Nueva incidencia', 'incidencias', () => impl.crearIncidencia(datos)),
   guardarSeguimiento: (s) => medir('Guardar seguimiento', () => impl.guardarSeguimiento(s)),
   cerrarIncidencia: (id, causa, accion, validacion) => medir('Cerrar incidencia', () => impl.cerrarIncidencia(id, causa, accion, validacion)),
@@ -868,6 +1046,7 @@ export const dataService: DataService = {
   guardarFotoUnidad: (id, dataUrl) => medir('Guardar foto', () => impl.guardarFotoUnidad(id, dataUrl)),
   exportarTablas: (...a) => medir('Respaldo', () => impl.exportarTablas(...a)),
   importarCSV: (tabla, texto) => medir('Importar CSV', () => impl.importarCSV(tabla, texto)),
+  importarCarga: (tabla, texto) => medir('Cargar CSV', () => impl.importarCarga(tabla, texto)),
   ultimoRespaldo: (...a) => medir('Último respaldo', () => impl.ultimoRespaldo(...a)),
   registrarRespaldo: (...a) => medir('Registrar respaldo', () => impl.registrarRespaldo(...a))
 };
