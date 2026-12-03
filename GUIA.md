@@ -2,7 +2,7 @@
 
 Todo se hace desde el navegador: **no instalar Node, npm ni herramientas locales**. El repositorio es público; por eso el script SQL solo contiene datos de demostración.
 
-URL final: `https://torre-control-operaciones.github.io/Sistema-de-Seguimiento/`
+URL final: `https://torre-control-operaciones.github.io/TrackView/`
 
 ---
 
@@ -69,7 +69,7 @@ Crean: tablas, RLS, políticas para usuarios activos, índices, vistas con `secu
 ## 5. Crear el repositorio y subir los archivos desde GitHub
 
 1. Entrar a `https://github.com/new`.
-2. Nombre del repositorio: **`Sistema-de-Seguimiento`** (exacto, porque el `basePath` usa ese nombre).
+2. Nombre del repositorio: **`TrackView`** (exacto, porque el `basePath` usa ese nombre).
 3. Marcar **Public**. No marcar “Initialize with README” si se van a subir archivos desde cero (o está bien si luego se sobreescribe).
 4. En el repositorio: **Add file → Upload files**.
 5. Arrastrar **todos** los archivos y carpetas del proyecto, excepto `node_modules`, `.next`, `out` y `*.tsbuildinfo`.
@@ -87,7 +87,7 @@ Crean: tablas, RLS, políticas para usuarios activos, índices, vistas con `secu
 3. **Settings → Pages → Build and deployment**:
    - Source: **GitHub Actions**.
 4. Entrar a la pestaña **Actions** y confirmar que el workflow **Desplegar a GitHub Pages** termine en verde.
-5. Abrir `https://torre-control-operaciones.github.io/Sistema-de-Seguimiento/`.
+5. Abrir `https://torre-control-operaciones.github.io/TrackView/`.
 
 > Si los secretos no están configurados, el sitio funciona en **modo demostración** con los usuarios locales `coordinador` y `gerencia`, contraseña `1234`. Ese modo usa datos de ejemplo en memoria, no datos reales.
 
@@ -269,11 +269,11 @@ Ejecuta una vez `paso_31_crea_imp_incidencias.sql`, `paso_32_columnas_incidencia
 
    ```text
    OPERADOR, NO. EMPLEADO, FECHA, HORA, INCIDENCIA, UNIDAD, REMOLQUE 1, REMOLQUE 2,
-   UBICACION, COORDENADAS, TIPO DE CONTACTO, ¿CONTESTO?, QUIEN DETECTA, COMENTARIOS,
-   NO. DE SINIESTRO, AJUSTADOR, RESPONSABILIDAD, GENERA COSTO
+   UBICACION, COORDENADAS, TIPO DE CONTACTO, REPORTANTE, ¿OP CONTESTO?, COMENTARIOS,
+   NO. DE SINIESTRO, AJUSTADOR, RESPONSABILIDAD, CARGO A CUENTA DE
    ```
 
-   La tabla también incluye `DESEMPEÑO DISCIPLINARIO` y `CARGO A CUENTA DE` solo para que el archivo original entre sin editar: `DESEMPEÑO DISCIPLINARIO` **no se guarda** en `incidencias` y `CARGO A CUENTA DE` alimenta el campo **`GENERA COSTO`**.
+   El mapa también acepta los encabezados anteriores (`¿CONTESTO?`, `QUIEN DETECTA`, `GENERA COSTO`) para no romper archivos viejos. La tabla conserva `DESEMPEÑO DISCIPLINARIO` solo para que el archivo original entre sin editar, pero ese campo **no se guarda** en `incidencias`. `CARGO A CUENTA DE` alimenta el campo **`genera_costo`**.
 
 2. En SQL Editor abre `supabase/pasos/paso_34_aplica_mapa_incidencias.sql`, **Ctrl+A → Supr**, pega el contenido completo y haz **Run**. Es un script (no una función): inserta y actualiza `public.incidencias` y termina mostrando `total_incidencias`.
 
@@ -309,6 +309,30 @@ where not exists (
 ```
 
 `validacion` solo acepta `coincide`, `no_coincide` o `no_verificable`.
+
+### Botones de carga en los dashboards
+
+Cada dashboard tiene un botón **Subir CSV** que inserta el archivo en su tabla destino:
+
+| Dashboard | Botón | Tabla destino |
+| --- | --- | --- |
+| Incidencias | Subir CSV de incidencias | `imp_incidencias` |
+| Cámaras | Subir CSV de cámaras | `imp_camaras` |
+| Velocidad | Subir CSV de velocidades | `eventos_velocidad` |
+| Estadías | Subir CSV de estadías | `imp_estadias` |
+
+- Para incidencias y cámaras, después de subir el CSV ejecuta el mapa correspondiente (`paso_34` o `aplicar_mapa_camaras()`).
+- Para que los botones tengan permiso, ejecuta `paso_42_permiso_imp_cargas.sql`.
+- La tabla de estadías se crea con `paso_41_imp_estadias.sql` y acepta las columnas `Fecha, Unidad, Operador principal, Autorizadas, % Autorizadas, No Autorizadas, % No Autorizadas, Total`.
+
+### Limpieza de la base de datos (pasos 40 a 45)
+
+- `paso_40_limpia_imp_incidencias.sql`: borra solo los datos de `imp_incidencias` y asegura sus columnas.
+- `paso_41_imp_estadias.sql`: crea `imp_estadias`.
+- `paso_42_permiso_imp_cargas.sql`: da permisos de lectura/alta a los 4 usuarios activos.
+- `paso_43_ids_uuid.sql`: agrega `id uuid` a las tablas sin `id` y `id_uuid uuid` a las que tienen un `id` de texto o numérico (para no romper llaves foráneas).
+- `paso_44_diagnostico_limpieza.sql`: muestra, sin borrar, las tablas que no están en la lista a conservar.
+- `paso_45_limpieza_tablas.sql`: **borra** esas tablas. Es destructivo: revisa el paso 44 antes.
 
 ### Paso 4: verificación
 
@@ -363,7 +387,10 @@ El mapa usa **Leaflet 1.9.4 + leaflet.heat 1.0.0 empaquetados localmente** con `
   - **Vinculación manual:** si quedan incidencias sin enlazar, aparece un aviso con el botón **Vincular ahora**. También se puede ejecutar desde **Nuevo operador → Vincular incidencias**. La Ficha 360 muestra las incidencias aunque todavía no estén guardadas en `id_operador`, porque también las identifica por número de empleado y nombre.
 - Si **Nuevo operador** responde con un error de permisos, ejecuta una vez `supabase/pasos/paso_37_permiso_operadores.sql`. Recrea las políticas de alta/edición de `operadores` para cualquier usuario activo, sin importar si es Gerencia o Coordinación. El permiso también aplica a la carga masiva por CSV.
 - Si falla **Nueva incidencia** o la **vinculación** responde con error de permisos, ejecuta `supabase/pasos/paso_38_permiso_incidencias.sql`. Hace lo mismo con `incidencias` y `seguimientos`, e incluye el permiso para cerrar incidencias y enlazarlas con su operador.
-- Cada operador se muestra en una tarjeta con iniciales, nombre tal como está capturado, unidad/base, semáforo, incidencias del mes, abiertas, ID con última incidencia y la línea de contacto/material. El botón **Ver** abre la Ficha 360 y **Incidencia** abre el modal de captura con fecha/hora (botón **Ahora** para tomar la hora actual del equipo), concepto, unidades `T` con su estatus, remolques `R`, ubicación, coordenadas, tipo de contacto, ¿Contestó?, quien detecta y comentarios.
+- Cada operador se muestra en una tarjeta con iniciales, nombre tal como está capturado, unidad/base, semáforo, incidencias del mes, abiertas, ID con última incidencia y la línea de contacto/material. Las métricas **Inc. mes** y **Abiertas** se muestran como texto, igual que el ID. La tarjeta completa es clicable: al darle clic (o Enter/espacio) abre la Ficha 360. Abajo hay tres iconos: **Incidencia**, **Préstamo de material** y **Editar**.
+- **Incidencia** abre el modal de captura con fecha/hora (botón **Ahora** para tomar la hora actual del equipo), concepto, unidades `T` con su estatus, remolques `R`, ubicación, coordenadas, tipo de contacto, ¿Contestó?, quien detecta y comentarios.
+- **Préstamo de material** abre un modal con el material (catálogo `material`), fecha de entrega, fecha compromiso y estatus; los préstamos se guardan en `prestamos_material` y se listan por operador. Si responde con error de permisos, ejecuta `supabase/pasos/paso_39_permiso_prestamos.sql`.
+- **Editar** abre un modal con **Teléfono**, **Contacto de emergencia** y **Parentesco**; guarda en `operadores.telefono`, `operadores.contacto` y `operadores.parentesco`.
 - **No. de Siniestro** y **Ajustador** se habilitan solo para `Percance`, `Volcadura`, `Cristalazo` y `Vandalismo`; ambos son opcionales.
 - Al guardar, la incidencia se inserta en `public.incidencias` con `estatus = 'abierta'` y se emite el evento `sp-datos-cambiados`. Los dashboards se recargan solos; en Dashboard · Incidencias aparece cuando el tipo y la fecha caen dentro de los filtros activos.
 
