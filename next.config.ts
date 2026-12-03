@@ -1,6 +1,6 @@
 import type { NextConfig } from 'next';
 
-const REPO = 'Sistema-de-Seguimiento';
+const REPO = 'TrackView';
 
 const nextConfig: NextConfig = {
   output: 'export',
